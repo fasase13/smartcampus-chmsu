@@ -71,7 +71,14 @@ function formatDateTime(isoString) {
 
 function isDocOverdue(doc) {
   if (!doc) return false;
-  if (doc.status === "completed" || doc.status === "archived") return false;
+  if (
+    doc.status === "completed" ||
+    doc.status === "archived" ||
+    doc.status === "pending_rmo_verification" ||
+    doc.status === "returned_by_rmo"
+  ) {
+    return false;
+  }
   if (doc.is_delayed) return true;
   return Boolean(doc.due_at && new Date(doc.due_at) < new Date());
 }
@@ -381,10 +388,15 @@ export default function ManagementPortalClient({
     };
   }, [isAdmin, profile.id, refreshDocuments, refreshUnreadAlerts, refreshUsers]);
 
-  // Campus-scoped documents (strictly locked to assignedCampusId)
+  // Campus-scoped documents (strictly locked to assignedCampusId; excludes pre-dispatch RMO intake queue)
   const campusScopedDocs = useMemo(() => {
-    if (!assignedCampusId) return documents;
-    return documents.filter(
+    const dispatchedDocs = documents.filter(
+      (d) =>
+        d.status !== "pending_rmo_verification" &&
+        d.status !== "returned_by_rmo"
+    );
+    if (!assignedCampusId) return dispatchedDocs;
+    return dispatchedDocs.filter(
       (d) =>
         d.current_campus_id === assignedCampusId ||
         d.origin_campus_id === assignedCampusId

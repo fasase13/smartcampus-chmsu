@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   Clock,
   Download,
+  Edit3,
   FileCheck2,
   FileText,
   FolderOpen,
@@ -18,6 +19,7 @@ import {
   RotateCcw,
   Search,
   Send,
+  ShieldCheck,
   X,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
@@ -35,6 +37,8 @@ import {
   getDestinationOfficesForCampus,
 } from "@/lib/chmsuDirectory";
 import QrSlipModal from "@/components/QrSlipModal";
+import RmoVerifyDocumentModal from "@/components/RmoVerifyDocumentModal";
+import ResubmitIntakeModal from "@/components/ResubmitIntakeModal";
 
 const OPERATIONAL_CUSTODIAN_ROLES = [
   ROLES.FACULTY,
@@ -44,6 +48,10 @@ const OPERATIONAL_CUSTODIAN_ROLES = [
 
 function isProcessedStatus(status) {
   return status === "completed" || status === "processed" || status === "archived";
+}
+
+function isUnverifiedStatus(status) {
+  return status === "pending_rmo_verification" || status === "returned_by_rmo";
 }
 
 function formatDateTime(isoString) {
@@ -66,7 +74,14 @@ function formatRecipientOption(r) {
 }
 
 function getSlaSummary(doc) {
-  if (!doc?.due_at) return { label: "No SLA set", overdue: false };
+  if (!doc) return { label: "No SLA set", overdue: false };
+  if (doc.status === "pending_rmo_verification") {
+    return { label: "Awaiting RMO verification", overdue: false };
+  }
+  if (doc.status === "returned_by_rmo") {
+    return { label: "Returned by RMO", overdue: false };
+  }
+  if (!doc.due_at) return { label: "No SLA set", overdue: false };
   if (isProcessedStatus(doc.status)) {
     return { label: "Processed", overdue: false };
   }
@@ -92,24 +107,33 @@ export default function MyDocumentsClient({
   campus,
   allCampuses = [],
   initialDocuments = [],
+  initialBucket = "incoming",
+  onDocumentsChanged,
 }) {
   const campusMap = useMemo(
     () => Object.fromEntries(allCampuses.map((c) => [c.id, c])),
     [allCampuses]
   );
 
+  const isRmoUser = profile?.role === ROLES.RMO;
   const canMutateCustody = OPERATIONAL_CUSTODIAN_ROLES.includes(profile?.role);
 
   // Documents List & Filter Tabs
   const [documents, setDocuments] = useState(initialDocuments);
-  const [filterTab, setFilterTab] = useState("incoming"); // incoming | in_progress | sent | processed
+  const [filterTab, setFilterTab] = useState(
+    initialBucket === "pending_verification" && isRmoUser
+      ? "pending_verification"
+      : initialBucket || "incoming"
+  );
   const [searchQuery, setSearchQuery] = useState("");
 
-  // Selected Document & Routing History
+  // Selected Document, Routing History & Workflow Modals
   const [activeDoc, setActiveDoc] = useState(null);
   const [activeRoutes, setActiveRoutes] = useState([]);
   const [loadingRoutes, setLoadingRoutes] = useState(false);
   const [qrSlipDoc, setQrSlipDoc] = useState(null);
+  const [verifyModalDoc, setVerifyModalDoc] = useState(null);
+  const [resubmitModalDoc, setResubmitModalDoc] = useState(null);
 
   // Custody Action State
   const [remarks, setRemarks] = useState("");
@@ -177,7 +201,7 @@ export default function MyDocumentsClient({
     const { data } = await supabase
       .from("documents")
       .select(
-        "id, tracking_code, qr_token, origin_campus_id, current_campus_id, title, description, document_type, priority, status, sender_name, sender_office, current_office, current_holder_id, created_by, file_path, file_name, file_mime_type, file_size_bytes, sla_hours, due_at, is_delayed, delayed_at, completed_at, created_at, updated_at"
+        "id, tracking_code, qr_token, origin_campus_id, current_campus_id, title, description, document_type, priority, status, sender_name, sender_office, current_office, current_holder_id, created_by, file_path, file_name, file_mime_type, file_size_bytes, sla_hours, due_at, is_delayed, delayed_at, completed_at, rmo_remarks, created_at, updated_at"
       )
       .order("updated_at", { ascending: false })
       .limit(150);
@@ -187,8 +211,11 @@ export default function MyDocumentsClient({
       setActiveDoc((prev) =>
         prev ? data.find((d) => d.id === prev.id) ?? prev : null
       );
+      if (onDocumentsChanged) {
+        onDocumentsChanged(data);
+      }
     }
-  }, []);
+  }, [onDocumentsChanged]);
 
   const loadRoutes = useCallback(async (docId) => {
     setLoadingRoutes(true);
@@ -352,9 +379,18 @@ export default function MyDocumentsClient({
       return;
     }
 
+    if (actionType === "completed" && !isRmoUser) {
+      setFeedback({
+        type: "error",
+        message:
+          "Only Records Management Office (RMO) personnel may mark a document as Processed. Please forward signed documents back to RMO for final release and archiving.",
+      });
+      return;
+    }
+
     if (actionType === "completed") {
       const confirmed = window.confirm(
-        "Marking this document as Processed will permanently lock it in records. It can no longer be edited, forwarded, or modified. Continue?"
+        "Marking this document as Processed will permanently lock it in records and notify the original sender for pickup. Continue?"
       );
       if (!confirmed) return;
     }
@@ -403,17 +439,7 @@ export default function MyDocumentsClient({
         };
         routePayload.to_office = activeDoc.current_office || actorOffice;
         routePayload.to_user_id = profile.id;
-
-        if (activeDoc.created_by && activeDoc.created_by !== profile.id) {
-          notificationPayload = {
-            user_id: activeDoc.created_by,
-            campus_id: activeDoc.origin_campus_id,
-            document_id: activeDoc.id,
-            type: "document_forwarded",
-            title: `Document Processed: ${activeDoc.tracking_code}`,
-            message: `"${activeDoc.title}" has been marked as Processed and locked in records by ${profile.full_name} (${campus.name}).`,
-          };
-        }
+        // Original submitter pickup notification is inserted automatically by the database trigger
       } else if (actionType === "forwarded") {
         const destCampus = campusMap[forwardCampusId];
         docUpdate = {
@@ -538,11 +564,24 @@ export default function MyDocumentsClient({
   }
 
   // Categorized buckets
+  const pendingVerificationDocs = useMemo(
+    () =>
+      isRmoUser
+        ? documents.filter(
+            (d) =>
+              d.status === "pending_rmo_verification" &&
+              d.origin_campus_id === campus?.id
+          )
+        : [],
+    [campus?.id, documents, isRmoUser]
+  );
+
   const incomingDocs = useMemo(
     () =>
       documents.filter(
         (d) =>
           !isProcessedStatus(d.status) &&
+          !isUnverifiedStatus(d.status) &&
           ["registered", "in_transit", "action_required"].includes(d.status) &&
           (d.current_holder_id === profile.id ||
             (d.current_holder_id === null && d.current_campus_id === campus?.id))
@@ -555,6 +594,7 @@ export default function MyDocumentsClient({
       documents.filter(
         (d) =>
           !isProcessedStatus(d.status) &&
+          !isUnverifiedStatus(d.status) &&
           ["received", "in_review", "delayed"].includes(d.status) &&
           d.current_holder_id === profile.id
       ),
@@ -572,11 +612,22 @@ export default function MyDocumentsClient({
   );
 
   const activeBucket = useMemo(() => {
+    if (filterTab === "pending_verification" && isRmoUser) {
+      return pendingVerificationDocs;
+    }
     if (filterTab === "incoming") return incomingDocs;
     if (filterTab === "in_progress") return inProgressDocs;
     if (filterTab === "sent") return sentByMeDocs;
     return processedDocs;
-  }, [filterTab, incomingDocs, inProgressDocs, sentByMeDocs, processedDocs]);
+  }, [
+    filterTab,
+    incomingDocs,
+    inProgressDocs,
+    isRmoUser,
+    pendingVerificationDocs,
+    processedDocs,
+    sentByMeDocs,
+  ]);
 
   const filteredDocs = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -598,14 +649,19 @@ export default function MyDocumentsClient({
     : null;
   const activeSla = activeDoc ? getSlaSummary(activeDoc) : null;
   const isDocLocked = Boolean(activeDoc && isProcessedStatus(activeDoc.status));
-  const slaTargetDays = activeDoc?.sla_hours
-    ? Math.max(1, Math.round((activeDoc.sla_hours / 24) * 10) / 10)
-    : null;
+  const isDocUnverified = Boolean(
+    activeDoc && isUnverifiedStatus(activeDoc.status)
+  );
+  const slaTargetDays =
+    activeDoc && !isDocUnverified && activeDoc.due_at && activeDoc.sla_hours
+      ? Math.max(1, Math.round((activeDoc.sla_hours / 24) * 10) / 10)
+      : null;
 
   const canReceiveCurrentDoc = Boolean(
     activeDoc &&
       canMutateCustody &&
       !isDocLocked &&
+      !isDocUnverified &&
       !isAlreadyReceived &&
       (activeDoc.current_holder_id === profile.id ||
         (activeDoc.current_holder_id === null &&
@@ -616,6 +672,7 @@ export default function MyDocumentsClient({
     activeDoc &&
       canMutateCustody &&
       !isDocLocked &&
+      !isDocUnverified &&
       isAlreadyReceived &&
       activeDoc.current_holder_id === profile.id
   );
@@ -623,6 +680,15 @@ export default function MyDocumentsClient({
   const isCurrentCustodian = canReceiveCurrentDoc || canActOnReceivedDoc;
 
   const bucketTabs = [
+    ...(isRmoUser
+      ? [
+          {
+            id: "pending_verification",
+            label: "Pending Verification",
+            count: pendingVerificationDocs.length,
+          },
+        ]
+      : []),
     {
       id: "incoming",
       label: "Incoming / Assigned to Me",
@@ -830,6 +896,60 @@ export default function MyDocumentsClient({
             </div>
           ) : (
             <div className="space-y-4">
+              {/* Pre-Verification Status Banners & Actions */}
+              {activeDoc.status === "pending_rmo_verification" && (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-950">
+                  <div className="flex items-start gap-2.5">
+                    <Clock className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+                    <div>
+                      <p className="font-bold">
+                        Pending RMO Verification (QR Slip Inactive)
+                      </p>
+                      <p className="mt-0.5 text-amber-900">
+                        {isRmoUser
+                          ? "Review submitted details and attachment, assign an official SLA Target, and dispatch or return to sender."
+                          : "Awaiting verification and SLA assignment from your campus Records Management Office (RMO)."}
+                      </p>
+                    </div>
+                  </div>
+                  {isRmoUser && activeDoc.origin_campus_id === campus?.id && (
+                    <button
+                      type="button"
+                      onClick={() => setVerifyModalDoc(activeDoc)}
+                      className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg bg-[#143D29] px-3.5 py-2 text-xs font-bold text-white transition hover:bg-[#0f2e1f]"
+                    >
+                      <ShieldCheck className="h-3.5 w-3.5" />
+                      Review &amp; Verify
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {activeDoc.status === "returned_by_rmo" && (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-xs text-red-950">
+                  <div className="flex items-start gap-2.5">
+                    <RotateCcw className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
+                    <div>
+                      <p className="font-bold">Returned by RMO for Correction</p>
+                      <p className="mt-0.5 text-red-900">
+                        {activeDoc.rmo_remarks ||
+                          "Please review and correct your document details before resubmitting."}
+                      </p>
+                    </div>
+                  </div>
+                  {activeDoc.created_by === profile.id && (
+                    <button
+                      type="button"
+                      onClick={() => setResubmitModalDoc(activeDoc)}
+                      className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg bg-amber-600 px-3.5 py-2 text-xs font-bold text-white transition hover:bg-amber-700"
+                    >
+                      <Edit3 className="h-3.5 w-3.5" />
+                      Edit &amp; Resubmit
+                    </button>
+                  )}
+                </div>
+              )}
+
               {/* Permanent Lock Banner for Processed Documents */}
               {isDocLocked && (
                 <div className="flex items-start gap-2.5 rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-3 text-xs text-emerald-900">
@@ -883,14 +1003,16 @@ export default function MyDocumentsClient({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setQrSlipDoc(activeDoc)}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-chmsu-border bg-white px-3 py-1.5 text-xs font-semibold text-chmsu-forest hover:border-chmsu-green hover:bg-chmsu-canvas"
-                  >
-                    <QrCode className="h-3.5 w-3.5 text-chmsu-green" />
-                    QR Slip
-                  </button>
+                  {!isDocUnverified && (
+                    <button
+                      type="button"
+                      onClick={() => setQrSlipDoc(activeDoc)}
+                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-chmsu-border bg-white px-3 py-1.5 text-xs font-semibold text-chmsu-forest hover:border-chmsu-green hover:bg-chmsu-canvas"
+                    >
+                      <QrCode className="h-3.5 w-3.5 text-chmsu-green" />
+                      QR Slip
+                    </button>
+                  )}
                   {activeStatusMeta && !isDocLocked && (
                     <span
                       className={`rounded-md border px-3 py-1 text-xs font-bold ${activeStatusMeta.badgeClass}`}
@@ -987,14 +1109,15 @@ export default function MyDocumentsClient({
                   {canReceiveCurrentDoc ? (
                     <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                       <p className="text-xs text-slate-600">
-                        Confirm receipt to take custody of this document. Once
-                        received, you can Forward, Return, or Mark as Processed.
+                        {isRmoUser
+                          ? "Confirm receipt to take custody of this document. Once received, you can Forward, Return, or Mark as Processed."
+                          : "Confirm receipt to take custody of this document. Once received, you can Forward or Return it (forward signed documents back to RMO for final archiving)."}
                       </p>
                       <button
                         type="button"
                         disabled={acting || loadingRoutes}
                         onClick={() => executeCustodyAction("received")}
-                        className="inline-flex min-h-11 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-chmsu-navy px-5 py-2 text-xs font-semibold text-white transition hover:bg-chmsu-forest disabled:cursor-not-allowed disabled:opacity-60"
+                        className="inline-flex min-h-11 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-chmsu-navy px-5 py-2 text-xs font-semibold text-white transition hover:bg-chmsu-forest disabled:cursor-not-allowed disabled:opacity-60"
                       >
                         {acting ? (
                           <Loader2 className="h-4 w-4 animate-spin" />
@@ -1005,12 +1128,16 @@ export default function MyDocumentsClient({
                       </button>
                     </div>
                   ) : (
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                    <div
+                      className={`grid grid-cols-1 gap-2 ${
+                        isRmoUser ? "sm:grid-cols-3" : "sm:grid-cols-2"
+                      }`}
+                    >
                       <button
                         type="button"
                         disabled={acting || loadingRoutes}
                         onClick={() => setShowForwardForm((prev) => !prev)}
-                        className="inline-flex min-h-11 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-chmsu-forest bg-white px-3 py-2 text-xs font-semibold text-chmsu-forest transition hover:bg-chmsu-green/10 disabled:cursor-not-allowed disabled:opacity-60"
+                        className="inline-flex min-h-11 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-chmsu-forest bg-white px-3 py-2 text-xs font-semibold text-chmsu-forest transition hover:bg-chmsu-green/10 disabled:cursor-not-allowed disabled:opacity-60"
                       >
                         <Send className="h-4 w-4 text-chmsu-green" />
                         Forward
@@ -1020,7 +1147,7 @@ export default function MyDocumentsClient({
                         type="button"
                         disabled={acting || loadingRoutes}
                         onClick={() => executeCustodyAction("returned")}
-                        className="inline-flex min-h-11 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-orange-300 bg-orange-50 px-3 py-2 text-xs font-semibold text-orange-900 transition hover:bg-orange-100 disabled:cursor-not-allowed disabled:opacity-60"
+                        className="inline-flex min-h-11 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-orange-300 bg-orange-50 px-3 py-2 text-xs font-semibold text-orange-900 transition hover:bg-orange-100 disabled:cursor-not-allowed disabled:opacity-60"
                       >
                         {acting ? (
                           <Loader2 className="h-4 w-4 animate-spin text-chmsu-flame" />
@@ -1030,29 +1157,68 @@ export default function MyDocumentsClient({
                         Return
                       </button>
 
-                      <button
-                        type="button"
-                        disabled={acting || loadingRoutes}
-                        onClick={() => executeCustodyAction("completed")}
-                        className="inline-flex min-h-11 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-chmsu-green px-3 py-2 text-xs font-semibold text-white transition hover:bg-chmsu-forest disabled:cursor-not-allowed disabled:opacity-60"
-                      >
-                        {acting ? (
-                          <Loader2 className="h-4 w-4 animate-spin" />
-                        ) : (
-                          <FileCheck2 className="h-4 w-4" />
-                        )}
-                        Mark as Processed
-                      </button>
+                      {isRmoUser && (
+                        <button
+                          type="button"
+                          disabled={acting || loadingRoutes}
+                          onClick={() => executeCustodyAction("completed")}
+                          className="inline-flex min-h-11 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-chmsu-green px-3 py-2 text-xs font-semibold text-white transition hover:bg-chmsu-forest disabled:cursor-not-allowed disabled:opacity-60"
+                        >
+                          {acting ? (
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                          ) : (
+                            <FileCheck2 className="h-4 w-4" />
+                          )}
+                          Mark as Processed
+                        </button>
+                      )}
                     </div>
                   )}
 
                   {/* Inline Forward Form (Only when already received & in custody) */}
                   {canActOnReceivedDoc && showForwardForm && (
                     <div className="space-y-3 rounded-xl border border-chmsu-green/30 bg-emerald-50/40 p-4">
-                      <p className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-chmsu-forest">
-                        <ArrowRightLeft className="h-4 w-4 text-chmsu-green" />
-                        Forward to Next Office / Campus
-                      </p>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-chmsu-forest">
+                          <ArrowRightLeft className="h-4 w-4 text-chmsu-green" />
+                          Forward to Next Office / Campus
+                        </p>
+                        {!isRmoUser && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const targetCampusId =
+                                activeDoc.origin_campus_id || campus?.id || "";
+                              const targetSlug =
+                                campusMap[targetCampusId]?.slug ??
+                                campus?.slug ??
+                                "talisay";
+                              const allOffices =
+                                getAllDestinationOfficesForCampus(targetSlug);
+                              const rmoMatch =
+                                allOffices.find((o) =>
+                                  /records management office/i.test(o)
+                                ) ||
+                                allOffices.find((o) =>
+                                  /administrative \/ general services/i.test(o)
+                                ) ||
+                                "";
+                              setForwardCampusId(targetCampusId);
+                              setForwardOffice(rmoMatch);
+                              setForwardHolderId("");
+                              if (rmoMatch) {
+                                fetchForwardRecipients(
+                                  targetCampusId,
+                                  rmoMatch
+                                );
+                              }
+                            }}
+                            className="cursor-pointer rounded-md border border-chmsu-forest/30 bg-white px-2.5 py-1 text-[11px] font-semibold text-chmsu-forest transition hover:bg-chmsu-canvas"
+                          >
+                            Route Signed Copy to Campus RMO
+                          </button>
+                        )}
+                      </div>
                       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                         <select
                           value={forwardCampusId}
@@ -1213,6 +1379,56 @@ export default function MyDocumentsClient({
           doc={qrSlipDoc}
           campusMap={campusMap}
           onClose={() => setQrSlipDoc(null)}
+        />
+      )}
+
+      {/* RMO Intake Verification Modal */}
+      {verifyModalDoc && isRmoUser && (
+        <RmoVerifyDocumentModal
+          doc={verifyModalDoc}
+          campus={campus}
+          allCampuses={allCampuses}
+          onClose={() => setVerifyModalDoc(null)}
+          onVerified={async (updatedDoc) => {
+            setVerifyModalDoc(null);
+            await refreshDocuments();
+            setActiveDoc(updatedDoc);
+            await loadRoutes(updatedDoc.id);
+            setQrSlipDoc(updatedDoc);
+            setFeedback({
+              type: "success",
+              message: `${updatedDoc.tracking_code} verified & dispatched! QR Routing Slip is ready to print.`,
+            });
+          }}
+          onReturned={async (updatedDoc) => {
+            setVerifyModalDoc(null);
+            await refreshDocuments();
+            setActiveDoc(updatedDoc);
+            setFeedback({
+              type: "success",
+              message: `${updatedDoc.tracking_code} has been returned to the sender with your remarks.`,
+            });
+          }}
+        />
+      )}
+
+      {/* Faculty / Staff Edit & Resubmit Modal */}
+      {resubmitModalDoc && (
+        <ResubmitIntakeModal
+          doc={resubmitModalDoc}
+          profile={profile}
+          campus={campus}
+          allCampuses={allCampuses}
+          onClose={() => setResubmitModalDoc(null)}
+          onResubmitted={async (updatedDoc) => {
+            setResubmitModalDoc(null);
+            await refreshDocuments();
+            setActiveDoc(updatedDoc);
+            setFeedback({
+              type: "success",
+              message: `${updatedDoc.tracking_code} has been resubmitted to RMO for verification.`,
+            });
+          }}
         />
       )}
     </div>

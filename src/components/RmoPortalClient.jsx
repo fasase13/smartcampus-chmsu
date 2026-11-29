@@ -1,11 +1,12 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   FilePlus2,
   FolderOpen,
   Megaphone,
+  ShieldCheck,
   UserCheck,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
@@ -73,7 +74,7 @@ export default function RmoPortalClient({
     const { data } = await supabase
       .from("documents")
       .select(
-        "id, tracking_code, qr_token, origin_campus_id, current_campus_id, title, description, document_type, priority, status, sender_name, sender_office, current_office, current_holder_id, created_by, file_path, file_name, file_mime_type, file_size_bytes, sla_hours, due_at, is_delayed, delayed_at, completed_at, created_at, updated_at"
+        "id, tracking_code, qr_token, origin_campus_id, current_campus_id, title, description, document_type, priority, status, sender_name, sender_office, current_office, current_holder_id, created_by, file_path, file_name, file_mime_type, file_size_bytes, sla_hours, due_at, is_delayed, delayed_at, completed_at, rmo_remarks, created_at, updated_at"
       )
       .order("created_at", { ascending: false })
       .limit(150);
@@ -81,11 +82,28 @@ export default function RmoPortalClient({
     if (data) setDocuments(data);
   }, []);
 
+  const campusId = campus?.id;
+  const pendingVerificationCount = useMemo(
+    () =>
+      documents.filter(
+        (d) =>
+          d.status === "pending_rmo_verification" &&
+          d.origin_campus_id === campusId
+      ).length,
+    [campusId, documents]
+  );
+
   const navItems = [
     {
       id: "intake",
       label: "Register / Send Document",
       icon: FilePlus2,
+    },
+    {
+      id: "pending_verification",
+      label: "Pending Verification",
+      icon: ShieldCheck,
+      badge: pendingVerificationCount,
     },
     {
       id: "documents",
@@ -178,13 +196,29 @@ export default function RmoPortalClient({
             />
           )}
 
-          {/* TAB 2: MY DOCUMENTS */}
-          {activeTab === "documents" && (
+          {/* TAB 2: PENDING VERIFICATION QUEUE */}
+          {activeTab === "pending_verification" && (
             <MyDocumentsClient
+              key="rmo-pending-verification"
               profile={profile}
               campus={campus}
               allCampuses={allCampuses}
               initialDocuments={documents}
+              initialBucket="pending_verification"
+              onDocumentsChanged={setDocuments}
+            />
+          )}
+
+          {/* TAB 3: MY DOCUMENTS */}
+          {activeTab === "documents" && (
+            <MyDocumentsClient
+              key="rmo-my-documents"
+              profile={profile}
+              campus={campus}
+              allCampuses={allCampuses}
+              initialDocuments={documents}
+              initialBucket="incoming"
+              onDocumentsChanged={setDocuments}
             />
           )}
 

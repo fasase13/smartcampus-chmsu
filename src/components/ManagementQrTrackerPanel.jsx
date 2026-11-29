@@ -40,6 +40,18 @@ function formatDateTime(isoString) {
 }
 
 function getSlaSummary(doc) {
+  if (doc?.status === "pending_rmo_verification") {
+    return {
+      label: "Pending RMO Verification (QR Slip Inactive)",
+      overdue: false,
+    };
+  }
+  if (doc?.status === "returned_by_rmo") {
+    return {
+      label: "Returned by RMO (QR Slip Inactive)",
+      overdue: false,
+    };
+  }
   if (!doc?.due_at) return { label: "No SLA set", overdue: false };
   if (doc.status === "completed" || doc.status === "archived") {
     return { label: "Completed", overdue: false };
@@ -389,6 +401,25 @@ export default function ManagementQrTrackerPanel({
             </div>
           ) : (
             <div className="space-y-4">
+              {/* Pending RMO Verification / Returned Notice (QR Slip Inactive) */}
+              {(activeDoc.status === "pending_rmo_verification" ||
+                activeDoc.status === "returned_by_rmo") && (
+                <div
+                  className={`flex items-center gap-2.5 rounded-xl border px-4 py-3 text-xs font-semibold ${
+                    activeDoc.status === "returned_by_rmo"
+                      ? "border-red-200 bg-red-50 text-red-900"
+                      : "border-amber-200 bg-amber-50 text-amber-900"
+                  }`}
+                >
+                  <Clock className="h-4 w-4 shrink-0" />
+                  <span>
+                    {activeDoc.status === "returned_by_rmo"
+                      ? "Returned by RMO (QR Slip Inactive) — Awaiting sender revision and resubmission. SLA timer is not active."
+                      : "Pending RMO Verification (QR Slip Inactive) — Document is queued at the Campus RMO for verification and SLA assignment."}
+                  </span>
+                </div>
+              )}
+
               {/* Overdue Alert Banner if Delayed */}
               {activeSla?.overdue && (
                 <div className="flex items-center gap-2.5 rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-xs font-bold text-red-800">

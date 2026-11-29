@@ -190,6 +190,14 @@ export const ANNOUNCEMENT_PRIORITIES = [
 ];
 
 export const DOCUMENT_STATUS_META = {
+  pending_rmo_verification: {
+    label: "Pending RMO Verification",
+    badgeClass: "bg-amber-50 text-amber-800 border-amber-300",
+  },
+  returned_by_rmo: {
+    label: "Returned by RMO",
+    badgeClass: "bg-red-50 text-red-800 border-red-300",
+  },
   registered: {
     label: "Registered",
     badgeClass: "bg-slate-100 text-slate-800 border-slate-200",

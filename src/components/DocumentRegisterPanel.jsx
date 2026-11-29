@@ -239,6 +239,7 @@ export default function DocumentRegisterPanel({
   const isAllowedToRegister = DOCUMENT_REGISTER_ALLOWED_ROLES.includes(
     profile?.role
   );
+  const isRmoUser = profile?.role === ROLES.RMO;
 
   async function handleRegisterDocument(e) {
     e.preventDefault();
@@ -283,11 +284,16 @@ export default function DocumentRegisterPanel({
     try {
       const supabase = createClient();
       const days = Math.min(90, Math.max(1, Math.round(Number(slaDays) || 2)));
-      const hoursForDb = Math.min(720, Math.max(24, days * 24));
-      const dueAtIso = new Date(
-        Date.now() + days * 24 * 3600 * 1000
-      ).toISOString();
+      const hoursForDb = Math.min(2160, Math.max(24, days * 24));
+      const dueAtIso = isRmoUser
+        ? new Date(Date.now() + days * 24 * 3600 * 1000).toISOString()
+        : null;
       const isInterCampus = destinationCampusId !== originCampusId;
+      const initialStatus = isRmoUser
+        ? isInterCampus
+          ? "in_transit"
+          : "registered"
+        : "pending_rmo_verification";
 
       // 1. Insert document row (sender_name & sender_office strictly from authenticated profile)
       const { data: createdDoc, error: insertError } = await supabase
@@ -300,14 +306,15 @@ export default function DocumentRegisterPanel({
           description: description.trim() || null,
           document_type: documentType,
           priority,
-          status: isInterCampus ? "in_transit" : "registered",
+          status: initialStatus,
           sender_name: lockedSenderName,
           sender_office: lockedSenderOffice,
           current_office: cleanDestOffice,
           current_holder_id: recipientId || null,
           created_by: profile.id,
-          sla_hours: hoursForDb,
+          sla_hours: isRmoUser ? hoursForDb : 48,
           due_at: dueAtIso,
+          is_delayed: false,
         })
         .select("*")
         .single();
@@ -339,7 +346,7 @@ export default function DocumentRegisterPanel({
         if (uploadError) {
           setFeedback({
             type: "error",
-            message: `Document registered (${createdDoc.tracking_code}), but file upload failed: ${uploadError.message}`,
+            message: `Document saved (${createdDoc.tracking_code}), but file upload failed: ${uploadError.message}`,
           });
         } else {
           const { data: updatedDoc } = await supabase
@@ -358,58 +365,80 @@ export default function DocumentRegisterPanel({
         }
       }
 
-      // 3. Append initial `registered` custody route
-      await supabase.from("document_routes").insert({
-        document_id: finalDoc.id,
-        campus_id: originCampusId,
-        from_office: lockedSenderOffice,
-        to_office: cleanDestOffice,
-        from_user_id: profile.id,
-        to_user_id: recipientId || null,
-        acted_by: profile.id,
-        action: "registered",
-        remarks: isInterCampus
-          ? `Registered at CHMSU ${originCampusName} (${lockedSenderOffice}) for inter-campus routing to CHMSU ${campusMap[destinationCampusId]?.name ?? "destination"}.`
-          : `Registered at CHMSU ${originCampusName} (${lockedSenderOffice}).`,
-        scanned_via_qr: false,
-      });
-
-      // 4. Notify recipient if selected
-      if (recipientId) {
-        await supabase.from("notifications").insert({
-          user_id: recipientId,
-          campus_id: destinationCampusId,
+      if (isRmoUser) {
+        // 3. RMO direct dispatch: append initial `registered` custody route
+        await supabase.from("document_routes").insert({
           document_id: finalDoc.id,
-          type: "document_assigned",
-          title: `New Document Routed: ${finalDoc.tracking_code}`,
-          message: `"${finalDoc.title}" (${finalDoc.document_type}) has been registered at CHMSU ${originCampusName} by ${lockedSenderName} and routed to ${finalDoc.current_office}.`,
+          campus_id: originCampusId,
+          from_office: lockedSenderOffice,
+          to_office: cleanDestOffice,
+          from_user_id: profile.id,
+          to_user_id: recipientId || null,
+          acted_by: profile.id,
+          action: "registered",
+          remarks: isInterCampus
+            ? `Registered at CHMSU ${originCampusName} (${lockedSenderOffice}) for inter-campus routing to CHMSU ${campusMap[destinationCampusId]?.name ?? "destination"}.`
+            : `Registered at CHMSU ${originCampusName} (${lockedSenderOffice}).`,
+          scanned_via_qr: false,
+        });
+
+        // 4. Notify recipient if selected
+        if (recipientId) {
+          await supabase.from("notifications").insert({
+            user_id: recipientId,
+            campus_id: destinationCampusId,
+            document_id: finalDoc.id,
+            type: "document_assigned",
+            title: `New Document Routed: ${finalDoc.tracking_code}`,
+            message: `"${finalDoc.title}" (${finalDoc.document_type}) has been registered at CHMSU ${originCampusName} by ${lockedSenderName} and routed to ${finalDoc.current_office}.`,
+          });
+        }
+
+        // 5. Record immutable audit log
+        await supabase.from("audit_logs").insert({
+          campus_id: originCampusId,
+          actor_id: profile.id,
+          actor_role: profile.role,
+          action: "document.registered",
+          entity_type: "document",
+          entity_id: finalDoc.id,
+          metadata: {
+            tracking_code: finalDoc.tracking_code,
+            document_type: finalDoc.document_type,
+            priority: finalDoc.priority,
+            inter_campus: isInterCampus,
+            destination_campus_id: destinationCampusId,
+            destination_office: finalDoc.current_office,
+            has_attachment: Boolean(finalDoc.file_path),
+          },
+        });
+      } else {
+        // Faculty / Staff pre-verification submission: record audit log only (QR slip & SLA stay inactive until RMO verifies)
+        await supabase.from("audit_logs").insert({
+          campus_id: originCampusId,
+          actor_id: profile.id,
+          actor_role: profile.role,
+          action: "document.submitted_for_rmo",
+          entity_type: "document",
+          entity_id: finalDoc.id,
+          metadata: {
+            tracking_code: finalDoc.tracking_code,
+            document_type: finalDoc.document_type,
+            priority: finalDoc.priority,
+            destination_campus_id: destinationCampusId,
+            destination_office: finalDoc.current_office,
+            has_attachment: Boolean(finalDoc.file_path),
+          },
         });
       }
-
-      // 5. Record immutable audit log
-      await supabase.from("audit_logs").insert({
-        campus_id: originCampusId,
-        actor_id: profile.id,
-        actor_role: profile.role,
-        action: "document.registered",
-        entity_type: "document",
-        entity_id: finalDoc.id,
-        metadata: {
-          tracking_code: finalDoc.tracking_code,
-          document_type: finalDoc.document_type,
-          priority: finalDoc.priority,
-          inter_campus: isInterCampus,
-          destination_campus_id: destinationCampusId,
-          destination_office: finalDoc.current_office,
-          has_attachment: Boolean(finalDoc.file_path),
-        },
-      });
 
       if (onDocumentRegistered) {
         await onDocumentRegistered(finalDoc);
       }
 
-      setQrSlipDoc(finalDoc);
+      if (isRmoUser) {
+        setQrSlipDoc(finalDoc);
+      }
 
       // Reset form for next intake (Sender Name & Sender Office remain auto-filled from profile)
       setTrackingCode(generateTrackingCode(originCampusCode));
@@ -427,7 +456,9 @@ export default function DocumentRegisterPanel({
 
       setFeedback({
         type: "success",
-        message: `Document ${finalDoc.tracking_code} registered! QR Routing Slip is ready to print.`,
+        message: isRmoUser
+          ? `Document ${finalDoc.tracking_code} registered! QR Routing Slip is ready to print.`
+          : `Submission ${finalDoc.tracking_code} sent! It is now in the Pending RMO Verification queue at CHMSU ${originCampusName}.`,
       });
     } finally {
       setSubmitting(false);
@@ -708,8 +739,26 @@ export default function DocumentRegisterPanel({
             </div>
           </div>
 
-          {/* Row 4: Recipient, SLA Presets, Attachment */}
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+          {!isRmoUser && (
+            <div className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-950">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+              <p className="leading-relaxed">
+                Your submission will be sent to your campus{" "}
+                <span className="font-bold">
+                  Records Management Office (RMO)
+                </span>{" "}
+                for verification, SLA assignment, and QR routing slip
+                activation.
+              </p>
+            </div>
+          )}
+
+          {/* Row 4: Recipient, (SLA Presets for RMO only), Attachment */}
+          <div
+            className={`grid grid-cols-1 gap-4 ${
+              isRmoUser ? "lg:grid-cols-3" : "lg:grid-cols-2"
+            }`}
+          >
             <div>
               <label
                 htmlFor="doc_reg_recipient"
@@ -750,43 +799,45 @@ export default function DocumentRegisterPanel({
               ) : null}
             </div>
 
-            <div>
-              <label
-                htmlFor="doc_reg_sla"
-                className="block text-xs font-semibold uppercase tracking-wide text-slate-600"
-              >
-                SLA Target (Days) &mdash; Due{" "}
-                {computedDueAt
-                  ? formatDateTime(computedDueAt.toISOString())
-                  : "—"}
-              </label>
-              <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                {SLA_PRESETS.map((preset) => (
-                  <button
-                    key={preset.days}
-                    type="button"
-                    onClick={() => setSlaDays(preset.days)}
-                    className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
-                      Number(slaDays) === preset.days
-                        ? "bg-chmsu-navy text-white"
-                        : "border border-chmsu-border bg-chmsu-canvas text-slate-700 hover:border-chmsu-navy"
-                    }`}
-                  >
-                    {preset.label}
-                  </button>
-                ))}
-                <input
-                  id="doc_reg_sla"
-                  type="number"
-                  min={1}
-                  max={90}
-                  step={1}
-                  value={slaDays}
-                  onChange={(e) => setSlaDays(e.target.value)}
-                  className="w-20 rounded-lg border border-chmsu-border bg-white px-2.5 py-1.5 text-xs font-semibold tabular-nums text-slate-900 outline-none focus:border-chmsu-green"
-                />
+            {isRmoUser && (
+              <div>
+                <label
+                  htmlFor="doc_reg_sla"
+                  className="block text-xs font-semibold uppercase tracking-wide text-slate-600"
+                >
+                  SLA Target (Days) &mdash; Due{" "}
+                  {computedDueAt
+                    ? formatDateTime(computedDueAt.toISOString())
+                    : "—"}
+                </label>
+                <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                  {SLA_PRESETS.map((preset) => (
+                    <button
+                      key={preset.days}
+                      type="button"
+                      onClick={() => setSlaDays(preset.days)}
+                      className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
+                        Number(slaDays) === preset.days
+                          ? "bg-chmsu-navy text-white"
+                          : "border border-chmsu-border bg-chmsu-canvas text-slate-700 hover:border-chmsu-navy"
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                  <input
+                    id="doc_reg_sla"
+                    type="number"
+                    min={1}
+                    max={90}
+                    step={1}
+                    value={slaDays}
+                    onChange={(e) => setSlaDays(e.target.value)}
+                    className="w-20 rounded-lg border border-chmsu-border bg-white px-2.5 py-1.5 text-xs font-semibold tabular-nums text-slate-900 outline-none focus:border-chmsu-green"
+                  />
+                </div>
               </div>
-            </div>
+            )}
 
             <div>
               <label
@@ -816,17 +867,24 @@ export default function DocumentRegisterPanel({
             <button
               type="submit"
               disabled={submitting}
-              className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-chmsu-forest px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-chmsu-green disabled:opacity-60"
+              className="inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-lg bg-chmsu-forest px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-chmsu-green disabled:opacity-60"
             >
               {submitting ? (
                 <>
                   <Loader2 className="h-4 w-4 animate-spin" />
-                  Registering &amp; Generating QR...
+                  {isRmoUser
+                    ? "Registering & Generating QR..."
+                    : "Submitting for RMO Verification..."}
                 </>
-              ) : (
+              ) : isRmoUser ? (
                 <>
                   <QrCode className="h-4 w-4" />
                   Register &amp; Generate QR Slip
+                </>
+              ) : (
+                <>
+                  <FilePlus2 className="h-4 w-4" />
+                  Submit for RMO Verification
                 </>
               )}
             </button>
