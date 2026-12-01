@@ -17,6 +17,7 @@ import {
   X,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import { useSupabaseRealtime } from "@/hooks/useSupabaseRealtime";
 import AnnouncementAttachment from "@/components/AnnouncementAttachment";
 import {
   ANNOUNCEMENT_CATEGORIES,
@@ -134,42 +135,28 @@ export default function KioskDisplay({
   }, [campus.id]);
 
   // Supabase Realtime subscriptions on `announcements` and `profiles`
-  useEffect(() => {
-    const supabase = createClient();
-
-    const channel = supabase
-      .channel(`kiosk-${campus.slug}`)
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "announcements",
-        },
-        () => {
-          refreshAnnouncements();
-        }
-      )
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "profiles",
-          filter: `campus_id=eq.${campus.id}`,
-        },
-        () => {
-          refreshFaculty();
-        }
-      )
-      .subscribe((status) => {
-        setRealtimeConnected(status === "SUBSCRIBED");
-      });
-
-    return () => {
-      supabase.removeChannel(channel);
-    };
-  }, [campus.id, campus.slug, refreshAnnouncements, refreshFaculty]);
+  useSupabaseRealtime({
+    channelName: `kiosk-${campus.slug}`,
+    tables: [
+      { table: "announcements", event: "*" },
+      { table: "profiles", event: "*", filter: `campus_id=eq.${campus.id}` },
+    ],
+    onStatusChange: (status) => {
+      setRealtimeConnected(status === "SUBSCRIBED");
+    },
+    onEvent: (payload) => {
+      if (!payload || payload.eventType === "FOCUS_SYNC") {
+        refreshAnnouncements();
+        refreshFaculty();
+        return;
+      }
+      if (payload.table === "profiles") {
+        refreshFaculty();
+      } else {
+        refreshAnnouncements();
+      }
+    },
+  });
 
   // Featured Pinned / Urgent Banner
   const featuredNotice = useMemo(() => {

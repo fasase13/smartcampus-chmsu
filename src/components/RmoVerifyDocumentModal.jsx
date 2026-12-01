@@ -44,6 +44,7 @@ export default function RmoVerifyDocumentModal({
   doc,
   campus,
   allCampuses = [],
+  initialReturnMode = false,
   onVerified,
   onReturned,
   onClose,
@@ -54,12 +55,16 @@ export default function RmoVerifyDocumentModal({
   );
 
   const [destCampusId, setDestCampusId] = useState(
-    doc?.current_campus_id || campus?.id || ""
+    doc?.destination_campus_id || doc?.current_campus_id || campus?.id || ""
   );
-  const [destOffice, setDestOffice] = useState(doc?.current_office || "");
-  const [recipientId, setRecipientId] = useState(doc?.current_holder_id || "");
+  const [destOffice, setDestOffice] = useState(
+    doc?.destination_office || doc?.current_office || ""
+  );
+  const [recipientId, setRecipientId] = useState(
+    doc?.requested_recipient_id || doc?.current_holder_id || ""
+  );
   const [slaDays, setSlaDays] = useState(2);
-  const [returnMode, setReturnMode] = useState(false);
+  const [returnMode, setReturnMode] = useState(Boolean(initialReturnMode));
   const [returnRemarks, setReturnRemarks] = useState("");
 
   const [eligibleRecipients, setEligibleRecipients] = useState([]);
@@ -120,8 +125,8 @@ export default function RmoVerifyDocumentModal({
   );
 
   useEffect(() => {
-    const cId = doc?.current_campus_id;
-    const cleanOffice = doc?.current_office?.trim();
+    const cId = doc?.destination_campus_id || doc?.current_campus_id;
+    const cleanOffice = (doc?.destination_office || doc?.current_office || "").trim();
     if (!cId || !cleanOffice) return;
 
     let cancelled = false;
@@ -146,7 +151,13 @@ export default function RmoVerifyDocumentModal({
     return () => {
       cancelled = true;
     };
-  }, [doc?.current_campus_id, doc?.current_office, doc?.created_by]);
+  }, [
+    doc?.destination_campus_id,
+    doc?.current_campus_id,
+    doc?.destination_office,
+    doc?.current_office,
+    doc?.created_by,
+  ]);
 
   if (!doc) return null;
 

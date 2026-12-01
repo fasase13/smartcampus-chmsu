@@ -11,6 +11,7 @@ import {
   X,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import { useSupabaseRealtime } from "@/hooks/useSupabaseRealtime";
 
 function formatRelativeTime(isoString) {
   if (!isoString) return "";
@@ -91,69 +92,56 @@ export default function LiveNotificationBell({ userId, onNavigate }) {
       fetchNotifications();
     }, 0);
 
-    const supabase = createClient();
-    const channel = supabase
-      .channel(`live-notifications-${userId}`)
-      .on(
-        "postgres_changes",
-        {
-          event: "INSERT",
-          schema: "public",
-          table: "notifications",
-          filter: `user_id=eq.${userId}`,
-        },
-        (payload) => {
-          const incoming = payload.new;
-          if (!incoming?.id) return;
-          setNotifications((prev) => {
-            if (prev.some((item) => item.id === incoming.id)) return prev;
-            return [incoming, ...prev].slice(0, 30);
-          });
-          setToast(incoming);
-          if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-          toastTimerRef.current = setTimeout(() => setToast(null), 5000);
-        }
-      )
-      .on(
-        "postgres_changes",
-        {
-          event: "UPDATE",
-          schema: "public",
-          table: "notifications",
-          filter: `user_id=eq.${userId}`,
-        },
-        (payload) => {
-          const updated = payload.new;
-          if (!updated?.id) return;
-          setNotifications((prev) =>
-            prev.map((item) => (item.id === updated.id ? updated : item))
-          );
-        }
-      )
-      .on(
-        "postgres_changes",
-        {
-          event: "DELETE",
-          schema: "public",
-          table: "notifications",
-          filter: `user_id=eq.${userId}`,
-        },
-        (payload) => {
-          const removedId = payload.old?.id;
-          if (!removedId) return;
-          setNotifications((prev) =>
-            prev.filter((item) => item.id !== removedId)
-          );
-        }
-      )
-      .subscribe();
-
     return () => {
       clearTimeout(initTimer);
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-      supabase.removeChannel(channel);
     };
   }, [userId, fetchNotifications]);
+
+  useSupabaseRealtime({
+    channelName: userId ? `live-notifications-${userId}` : "",
+    enabled: Boolean(userId),
+    debounceMs: 0,
+    tables: userId
+      ? [
+          {
+            table: "notifications",
+            event: "*",
+            filter: `user_id=eq.${userId}`,
+          },
+        ]
+      : [],
+    onEvent: (payload) => {
+      if (!payload || payload.eventType === "FOCUS_SYNC") {
+        fetchNotifications();
+        return;
+      }
+
+      if (payload.eventType === "INSERT") {
+        const incoming = payload.new;
+        if (!incoming?.id) return;
+        setNotifications((prev) => {
+          if (prev.some((item) => item.id === incoming.id)) return prev;
+          return [incoming, ...prev].slice(0, 30);
+        });
+        setToast(incoming);
+        if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = setTimeout(() => setToast(null), 5000);
+      } else if (payload.eventType === "UPDATE") {
+        const updated = payload.new;
+        if (!updated?.id) return;
+        setNotifications((prev) =>
+          prev.map((item) => (item.id === updated.id ? updated : item))
+        );
+      } else if (payload.eventType === "DELETE") {
+        const removedId = payload.old?.id;
+        if (!removedId) return;
+        setNotifications((prev) =>
+          prev.filter((item) => item.id !== removedId)
+        );
+      }
+    },
+  });
 
   // Close dropdown on outside click or Escape
   useEffect(() => {
@@ -333,7 +321,7 @@ export default function LiveNotificationBell({ userId, onNavigate }) {
       {toast && (
         <div
           role="status"
-          className="no-print fixed bottom-5 right-5 z-50 flex w-80 max-w-[calc(100vw-2.5rem)] items-start gap-3 rounded-2xl border border-chmsu-border bg-white p-3.5 shadow-2xl"
+          className="no-print fixed bottom-5 right-5 z-50 flex w-80 max-w-[calc(100vw-2.5rem)] items-start gap-3 rounded-lg border border-chmsu-border bg-white p-3.5 shadow-2xl"
         >
           <span
             className={`mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${

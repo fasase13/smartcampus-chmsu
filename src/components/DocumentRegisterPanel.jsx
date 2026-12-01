@@ -296,12 +296,20 @@ export default function DocumentRegisterPanel({
         : "pending_rmo_verification";
 
       // 1. Insert document row (sender_name & sender_office strictly from authenticated profile)
+      //    For Faculty/Staff: hold at sender's campus RMO while preserving requested destination/recipient.
       const { data: createdDoc, error: insertError } = await supabase
         .from("documents")
         .insert({
           tracking_code: trackingCode.trim().toUpperCase(),
           origin_campus_id: originCampusId,
-          current_campus_id: destinationCampusId,
+          current_campus_id: isRmoUser ? destinationCampusId : originCampusId,
+          current_office: isRmoUser
+            ? cleanDestOffice
+            : "Records Management Office",
+          current_holder_id: isRmoUser ? recipientId || null : null,
+          destination_campus_id: destinationCampusId,
+          destination_office: cleanDestOffice,
+          requested_recipient_id: recipientId || null,
           title: title.trim(),
           description: description.trim() || null,
           document_type: documentType,
@@ -309,8 +317,6 @@ export default function DocumentRegisterPanel({
           status: initialStatus,
           sender_name: lockedSenderName,
           sender_office: lockedSenderOffice,
-          current_office: cleanDestOffice,
-          current_holder_id: recipientId || null,
           created_by: profile.id,
           sla_hours: isRmoUser ? hoursForDb : 48,
           due_at: dueAtIso,
@@ -408,7 +414,7 @@ export default function DocumentRegisterPanel({
             priority: finalDoc.priority,
             inter_campus: isInterCampus,
             destination_campus_id: destinationCampusId,
-            destination_office: finalDoc.current_office,
+            destination_office: cleanDestOffice,
             has_attachment: Boolean(finalDoc.file_path),
           },
         });
@@ -426,7 +432,7 @@ export default function DocumentRegisterPanel({
             document_type: finalDoc.document_type,
             priority: finalDoc.priority,
             destination_campus_id: destinationCampusId,
-            destination_office: finalDoc.current_office,
+            destination_office: cleanDestOffice,
             has_attachment: Boolean(finalDoc.file_path),
           },
         });

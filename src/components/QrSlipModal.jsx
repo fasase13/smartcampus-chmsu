@@ -16,7 +16,7 @@ function formatDate(isoString) {
   }).format(new Date(isoString));
 }
 
-export default function QrSlipModal({ doc, campusMap, onClose }) {
+export default function QrSlipModal({ doc, campusMap = {}, onClose }) {
   const [copied, setCopied] = useState(false);
 
   // Allow closing with the Escape key
@@ -34,12 +34,13 @@ export default function QrSlipModal({ doc, campusMap, onClose }) {
   if (!doc) return null;
 
   const originName =
-    campusMap[doc.origin_campus_id]?.name ??
-    doc.origin_campus?.name ??
+    campusMap?.[doc?.origin_campus_id]?.name ??
+    doc?.origin_campus?.name ??
     "CHMSU";
   const currentName =
-    campusMap[doc.current_campus_id]?.name ??
-    doc.current_campus?.name ??
+    campusMap?.[doc?.current_campus_id]?.name ??
+    campusMap?.[doc?.destination_campus_id]?.name ??
+    doc?.current_campus?.name ??
     "CHMSU";
 
   async function handleCopyCode() {

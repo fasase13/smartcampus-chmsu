@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   FilePlus2,
@@ -10,6 +10,7 @@ import {
   UserCheck,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import { useSupabaseRealtime } from "@/hooks/useSupabaseRealtime";
 import { ROLE_LABELS, ROLES } from "@/lib/constants";
 import PrivacyTermsGate from "@/components/PrivacyTermsGate";
 import PortalSidebar, {
@@ -17,6 +18,7 @@ import PortalSidebar, {
   usePortalSidebarState,
 } from "@/components/PortalSidebar";
 import DocumentRegisterPanel from "@/components/DocumentRegisterPanel";
+import RmoPendingVerificationPanel from "@/components/RmoPendingVerificationPanel";
 import MyDocumentsClient from "@/components/MyDocumentsClient";
 import LiveNotificationBell from "@/components/LiveNotificationBell";
 import HeaderAccountMenu from "@/components/HeaderAccountMenu";
@@ -74,13 +76,20 @@ export default function RmoPortalClient({
     const { data } = await supabase
       .from("documents")
       .select(
-        "id, tracking_code, qr_token, origin_campus_id, current_campus_id, title, description, document_type, priority, status, sender_name, sender_office, current_office, current_holder_id, created_by, file_path, file_name, file_mime_type, file_size_bytes, sla_hours, due_at, is_delayed, delayed_at, completed_at, rmo_remarks, created_at, updated_at"
+        "id, tracking_code, qr_token, origin_campus_id, current_campus_id, destination_campus_id, title, description, document_type, priority, status, sender_name, sender_office, current_office, destination_office, current_holder_id, requested_recipient_id, created_by, file_path, file_name, file_mime_type, file_size_bytes, sla_hours, due_at, is_delayed, delayed_at, completed_at, rmo_remarks, created_at, updated_at"
       )
       .order("created_at", { ascending: false })
       .limit(150);
 
     if (data) setDocuments(data);
   }, []);
+
+  // Keep sidebar Pending Verification count live across all tabs
+  useSupabaseRealtime({
+    channelName: `rmo-portal-docs-${campus?.slug || "campus"}-${profile?.id || "rmo"}`,
+    tables: ["documents", "document_routes"],
+    onEvent: () => refreshDocuments(),
+  });
 
   const campusId = campus?.id;
   const pendingVerificationCount = useMemo(
@@ -169,6 +178,8 @@ export default function RmoPortalClient({
               onNavigate={(item) => {
                 if (item.type === "announcement")
                   handleSelectTab("announcements");
+                else if (item.title?.startsWith("Pending RMO Verification"))
+                  handleSelectTab("pending_verification");
                 else handleSelectTab("documents");
               }}
             />
@@ -196,20 +207,17 @@ export default function RmoPortalClient({
             />
           )}
 
-          {/* TAB 2: PENDING VERIFICATION QUEUE */}
+          {/* TAB 2: STANDALONE PENDING VERIFICATION QUEUE */}
           {activeTab === "pending_verification" && (
-            <MyDocumentsClient
-              key="rmo-pending-verification"
-              profile={profile}
+            <RmoPendingVerificationPanel
               campus={campus}
               allCampuses={allCampuses}
               initialDocuments={documents}
-              initialBucket="pending_verification"
               onDocumentsChanged={setDocuments}
             />
           )}
 
-          {/* TAB 3: MY DOCUMENTS */}
+          {/* TAB 3: MY DOCUMENTS (4 custody tabs only) */}
           {activeTab === "documents" && (
             <MyDocumentsClient
               key="rmo-my-documents"

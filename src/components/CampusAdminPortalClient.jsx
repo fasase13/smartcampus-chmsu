@@ -22,6 +22,7 @@ import {
   X,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import { useSupabaseRealtime } from "@/hooks/useSupabaseRealtime";
 import RegistrationReviewModal from "@/components/RegistrationReviewModal";
 import UserDetailsModal from "@/components/UserDetailsModal";
 import LiveNotificationBell from "@/components/LiveNotificationBell";
@@ -228,43 +229,34 @@ export default function CampusAdminPortalClient({
     if (data) setAuditLogs(data);
   }, [campus.id]);
 
-  // Background Realtime sync scoped to campus
-  useEffect(() => {
-    const supabase = createClient();
-    const channel = supabase
-      .channel(`campus-admin-${campus.slug}-${profile.id}`)
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "profiles",
-          filter: `campus_id=eq.${campus.id}`,
-        },
-        () => refreshUsers()
-      )
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "announcements",
-          filter: `campus_id=eq.${campus.id}`,
-        },
-        () => refreshAnnouncements()
-      )
-      .subscribe();
-
-    return () => {
-      supabase.removeChannel(channel);
-    };
-  }, [
-    campus.id,
-    campus.slug,
-    profile.id,
-    refreshAnnouncements,
-    refreshUsers,
-  ]);
+  // Background Realtime sync scoped to campus (debounced + focus re-sync)
+  useSupabaseRealtime({
+    channelName: `campus-admin-${campus.slug}-${profile.id}`,
+    tables: [
+      { table: "profiles", event: "*", filter: `campus_id=eq.${campus.id}` },
+      {
+        table: "announcements",
+        event: "*",
+        filter: `campus_id=eq.${campus.id}`,
+      },
+      { table: "audit_logs", event: "*", filter: `campus_id=eq.${campus.id}` },
+    ],
+    onEvent: (payload) => {
+      if (!payload || payload.eventType === "FOCUS_SYNC") {
+        refreshUsers();
+        refreshAnnouncements();
+        refreshAuditLogs();
+        return;
+      }
+      if (payload.table === "profiles") {
+        refreshUsers();
+      } else if (payload.table === "announcements") {
+        refreshAnnouncements();
+      } else if (payload.table === "audit_logs") {
+        refreshAuditLogs();
+      }
+    },
+  });
 
   const pendingRegistrations = useMemo(() => {
     return users.filter(

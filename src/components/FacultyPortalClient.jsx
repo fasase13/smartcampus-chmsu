@@ -30,6 +30,7 @@ import {
   UserCheck,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import { useSupabaseRealtime } from "@/hooks/useSupabaseRealtime";
 import PrivacyTermsGate from "@/components/PrivacyTermsGate";
 import UserProfileView from "@/components/UserProfileView";
 import PortalSidebar, {
@@ -211,22 +212,12 @@ export default function FacultyPortalClient({
     [campus.id]
   );
 
-  // Live Realtime sync for campus announcements across tabs
-  useEffect(() => {
-    const supabase = createClient();
-    const channel = supabase
-      .channel(`faculty-announcements-${campus.slug}-${profile.id}`)
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "announcements" },
-        () => refreshAnnouncements()
-      )
-      .subscribe();
-
-    return () => {
-      supabase.removeChannel(channel);
-    };
-  }, [campus.slug, profile.id, refreshAnnouncements]);
+  // Live Realtime sync for campus announcements across tabs (debounced + focus re-sync)
+  useSupabaseRealtime({
+    channelName: `faculty-announcements-${campus.slug}-${profile.id}`,
+    tables: ["announcements"],
+    onEvent: () => refreshAnnouncements(),
+  });
 
   // Update live availability immediately (teaching personnel only)
   async function updateAvailability(overrides = {}) {

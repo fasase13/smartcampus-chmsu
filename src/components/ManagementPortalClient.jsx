@@ -34,6 +34,7 @@ import {
   ZoomIn,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import { useSupabaseRealtime } from "@/hooks/useSupabaseRealtime";
 import PrivacyTermsGate from "@/components/PrivacyTermsGate";
 import ManagementQrTrackerPanel from "@/components/ManagementQrTrackerPanel";
 import LiveNotificationBell from "@/components/LiveNotificationBell";
@@ -352,41 +353,40 @@ export default function ManagementPortalClient({
     runSlaCheck(true);
   }, [runSlaCheck]);
 
-  // Supabase Realtime subscriptions on documents, notifications & profiles (admin)
-  useEffect(() => {
-    const supabase = createClient();
-    let channel = supabase
-      .channel(`management-realtime-${profile.id}`)
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "documents" },
-        () => refreshDocuments()
-      )
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "notifications",
-          filter: `user_id=eq.${profile.id}`,
-        },
-        () => refreshUnreadAlerts()
-      );
-
-    if (isAdmin) {
-      channel = channel.on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "profiles" },
-        () => refreshUsers()
-      );
-    }
-
-    channel.subscribe();
-
-    return () => {
-      supabase.removeChannel(channel);
-    };
-  }, [isAdmin, profile.id, refreshDocuments, refreshUnreadAlerts, refreshUsers]);
+  // Supabase Realtime subscriptions on documents, document_routes, audit_logs, notifications & profiles (admin)
+  useSupabaseRealtime({
+    channelName: `management-realtime-${profile.id}`,
+    tables: [
+      "documents",
+      "document_routes",
+      "audit_logs",
+      {
+        table: "notifications",
+        event: "*",
+        filter: `user_id=eq.${profile.id}`,
+      },
+      ...(isAdmin ? ["profiles"] : []),
+    ],
+    onEvent: (payload) => {
+      if (!payload || payload.eventType === "FOCUS_SYNC") {
+        refreshDocuments();
+        refreshAuditLogs();
+        refreshUnreadAlerts();
+        if (isAdmin) refreshUsers();
+        return;
+      }
+      if (payload.table === "notifications") {
+        refreshUnreadAlerts();
+      } else if (payload.table === "profiles" && isAdmin) {
+        refreshUsers();
+      } else if (payload.table === "audit_logs") {
+        refreshAuditLogs();
+      } else {
+        refreshDocuments();
+        refreshAuditLogs();
+      }
+    },
+  });
 
   // Campus-scoped documents (strictly locked to assignedCampusId; excludes pre-dispatch RMO intake queue)
   const campusScopedDocs = useMemo(() => {

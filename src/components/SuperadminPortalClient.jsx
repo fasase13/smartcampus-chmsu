@@ -27,6 +27,7 @@ import {
   X,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import { useSupabaseRealtime } from "@/hooks/useSupabaseRealtime";
 import RegistrationReviewModal from "@/components/RegistrationReviewModal";
 import UserDetailsModal from "@/components/UserDetailsModal";
 import LiveNotificationBell from "@/components/LiveNotificationBell";
@@ -274,37 +275,35 @@ export default function SuperadminPortalClient({
     }
   }, []);
 
-  // Background Realtime sync
-  useEffect(() => {
-    const supabase = createClient();
-    const channel = supabase
-      .channel(`superadmin-realtime-${profile.id}`)
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "profiles" },
-        () => refreshUsers()
-      )
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "announcements" },
-        () => refreshAnnouncements()
-      )
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "system_settings" },
-        () => refreshSettings()
-      )
-      .subscribe();
-
-    return () => {
-      supabase.removeChannel(channel);
-    };
-  }, [
-    profile.id,
-    refreshAnnouncements,
-    refreshSettings,
-    refreshUsers,
-  ]);
+  // Background Realtime sync (debounced + focus re-sync)
+  useSupabaseRealtime({
+    channelName: `superadmin-realtime-${profile.id}`,
+    tables: [
+      "profiles",
+      "announcements",
+      "audit_logs",
+      "document_routes",
+      "system_settings",
+    ],
+    onEvent: (payload) => {
+      if (!payload || payload.eventType === "FOCUS_SYNC") {
+        refreshUsers();
+        refreshAnnouncements();
+        refreshAuditLogs();
+        refreshSettings();
+        return;
+      }
+      if (payload.table === "profiles") {
+        refreshUsers();
+      } else if (payload.table === "announcements") {
+        refreshAnnouncements();
+      } else if (payload.table === "system_settings") {
+        refreshSettings();
+      } else {
+        refreshAuditLogs();
+      }
+    },
+  });
 
   // Derived data
   const pendingRegistrations = useMemo(() => {

@@ -17,6 +17,7 @@ import {
   X,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import { useSupabaseRealtime } from "@/hooks/useSupabaseRealtime";
 import PrivacyTermsGate from "@/components/PrivacyTermsGate";
 import LiveNotificationBell from "@/components/LiveNotificationBell";
 import AnnouncementAttachment from "@/components/AnnouncementAttachment";
@@ -116,38 +117,26 @@ export default function StudentPortalClient({
     if (data) setFaculty(data);
   }, [campus.id]);
 
-  // Supabase Realtime subscriptions
-  useEffect(() => {
-    const supabase = createClient();
-    const channel = supabase
-      .channel(`student-portal-${campus.slug}-${profile.id}`)
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "announcements" },
-        () => refreshAnnouncements()
-      )
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "profiles",
-          filter: `campus_id=eq.${campus.id}`,
-        },
-        () => refreshFaculty()
-      )
-      .subscribe();
-
-    return () => {
-      supabase.removeChannel(channel);
-    };
-  }, [
-    campus.id,
-    campus.slug,
-    profile.id,
-    refreshAnnouncements,
-    refreshFaculty,
-  ]);
+  // Supabase Realtime subscriptions (debounced + focus re-sync)
+  useSupabaseRealtime({
+    channelName: `student-portal-${campus.slug}-${profile.id}`,
+    tables: [
+      { table: "announcements", event: "*" },
+      { table: "profiles", event: "*", filter: `campus_id=eq.${campus.id}` },
+    ],
+    onEvent: (payload) => {
+      if (!payload || payload.eventType === "FOCUS_SYNC") {
+        refreshAnnouncements();
+        refreshFaculty();
+        return;
+      }
+      if (payload.table === "profiles") {
+        refreshFaculty();
+      } else {
+        refreshAnnouncements();
+      }
+    },
+  });
 
   // Derived data: Filtered News
   const filteredAnnouncements = useMemo(() => {

@@ -7,18 +7,17 @@
 --   1. Supabase `.insert(...).select("*").single()` executes `INSERT ... RETURNING *`,
 --      which evaluates BOTH the INSERT `WITH CHECK` policy AND the SELECT `USING`
 --      policy on the newly inserted row.
---   2. Previously, `documents_authorized_read` called ONLY
+--   2. `documents_authorized_read` previously relied ONLY on
 --      `public.can_access_document(id, auth.uid())`, which is declared `STABLE`
---      and re-queries `public.documents`. In PostgreSQL, a `STABLE` function uses
+--      and re-queries `public.documents`. In PostgreSQL, a `STABLE` function reads
 --      the outer statement snapshot and CANNOT see the uncommitted row being
---      inserted by `INSERT ... RETURNING`, so it returned `false` and threw:
+--      inserted by `INSERT ... RETURNING *`, returning `false` and throwing:
 --        `new row violates row-level security policy for table "documents"`
---   3. Additionally, any leftover legacy INSERT policies on `public.documents`
---      or `public.document_routes` are dynamically dropped and replaced with
---      clean policies allowing ONLY active, approved operational roles
---      (`faculty`, `staff`, `dept_head`, `rmo`, `management`) for both
---      intra-campus and inter-campus routing, while strictly blocking
---      `superadmin`, `campus_admin`, and `student` from registering documents.
+--   3. This migration drops any conflicting INSERT policies on `public.documents`
+--      and `public.document_routes`, enforces explicit role-aware INSERT checks
+--      for `faculty`/`staff` (`status = 'pending_rmo_verification'`) and `rmo`
+--      (direct dispatch), and guarantees `created_by = auth.uid()` + campus RMO
+--      pending-queue access directly in `documents_authorized_read`.
 -- =============================================================================
 
 -- -----------------------------------------------------------------------------
@@ -47,91 +46,106 @@ END;
 $$;
 
 -- -----------------------------------------------------------------------------
--- 2. public.documents — Clean INSERT policy (faculty, staff, dept_head, rmo,
---    management ONLY; allows ANY destination current_campus_id for inter-campus)
+-- 2. public.documents — Clean, Explicit INSERT Policy
+--    * Active, approved `faculty` / `staff` / `dept_head`:
+--        - created_by = auth.uid()
+--        - origin_campus_id = me.campus_id
+--        - status = 'pending_rmo_verification'
+--        - cannot self-assign as recipient/holder
+--    * Active, approved `rmo`:
+--        - created_by = auth.uid()
+--        - origin_campus_id = me.campus_id
+--        - direct dispatch allowed (cannot self-assign as recipient/holder)
 -- -----------------------------------------------------------------------------
 CREATE POLICY "documents_staff_insert"
   ON public.documents FOR INSERT
   TO authenticated
   WITH CHECK (
     created_by = (SELECT auth.uid())
+    AND current_holder_id IS DISTINCT FROM (SELECT auth.uid())
+    AND requested_recipient_id IS DISTINCT FROM (SELECT auth.uid())
     AND EXISTS (
       SELECT 1
       FROM public.profiles me
       WHERE me.id = (SELECT auth.uid())
         AND me.is_active = true
         AND me.approval_status = 'approved'
-        AND me.role IN (
-          'faculty',
-          'staff',
-          'dept_head',
-          'rmo',
-          'management'
-        )
+        AND me.campus_id IS NOT NULL
+        AND origin_campus_id = me.campus_id
         AND (
-          me.role = 'management'
-          OR origin_campus_id = me.campus_id
+          (
+            me.role::text IN ('faculty', 'staff', 'dept_head')
+            AND status::text = 'pending_rmo_verification'
+          )
+          OR me.role::text = 'rmo'
         )
     )
   );
 
 -- -----------------------------------------------------------------------------
--- 3. public.documents — Fix SELECT policy so INSERT ... RETURNING * sees the
---    newly created row immediately via direct `created_by = auth.uid()` check,
---    while preserving `public.can_access_document` for all other access &
---    superadmin / campus_admin oversight
+-- 3. public.documents — Fix SELECT Policy for INSERT ... RETURNING *
+--    * Author (`created_by = auth.uid()`) can ALWAYS select their own rows
+--      directly (evaluated inline on the row, so INSERT ... RETURNING * passes
+--      immediately for `pending_rmo_verification` & `returned_by_rmo`).
+--    * Active campus RMO can ALWAYS select `pending_rmo_verification` rows
+--      originating from their assigned campus.
+--    * All other authorized access continues via `public.can_access_document()`.
 -- -----------------------------------------------------------------------------
 DROP POLICY IF EXISTS "documents_authorized_read" ON public.documents;
 CREATE POLICY "documents_authorized_read"
   ON public.documents FOR SELECT
   TO authenticated
   USING (
-    (
-      created_by = (SELECT auth.uid())
-      AND private.current_user_role() IN (
-        'faculty',
-        'staff',
-        'dept_head',
-        'rmo',
-        'management'
+    created_by = (SELECT auth.uid())
+    OR (
+      status::text = 'pending_rmo_verification'
+      AND EXISTS (
+        SELECT 1
+        FROM public.profiles me
+        WHERE me.id = (SELECT auth.uid())
+          AND me.role::text = 'rmo'
+          AND me.is_active = true
+          AND me.approval_status = 'approved'
+          AND me.campus_id = documents.origin_campus_id
       )
     )
     OR public.can_access_document(id, (SELECT auth.uid()))
   );
 
--- Also ensure UPDATE policy allows creator to attach uploaded file metadata
--- immediately after registration (even on inter-campus documents)
+-- -----------------------------------------------------------------------------
+-- 4. public.documents — Clean UPDATE Policy (creator attachment upload + custody)
+-- -----------------------------------------------------------------------------
 DROP POLICY IF EXISTS "documents_authorized_update" ON public.documents;
 CREATE POLICY "documents_authorized_update"
   ON public.documents FOR UPDATE
   TO authenticated
   USING (
-    (
-      created_by = (SELECT auth.uid())
-      AND private.current_user_role() IN (
-        'faculty',
-        'staff',
-        'dept_head',
-        'rmo',
-        'management'
-      )
+    EXISTS (
+      SELECT 1
+      FROM public.profiles me
+      WHERE me.id = (SELECT auth.uid())
+        AND me.is_active = true
+        AND me.approval_status = 'approved'
+        AND me.role::text IN ('faculty', 'staff', 'dept_head', 'rmo')
     )
-    OR public.can_access_document(id, (SELECT auth.uid()))
+    AND (
+      created_by = (SELECT auth.uid())
+      OR public.can_access_document(id, (SELECT auth.uid()))
+    )
   )
   WITH CHECK (
-    private.current_user_role() IN (
-      'superadmin',
-      'campus_admin',
-      'management',
-      'rmo',
-      'dept_head',
-      'faculty',
-      'staff'
+    EXISTS (
+      SELECT 1
+      FROM public.profiles me
+      WHERE me.id = (SELECT auth.uid())
+        AND me.is_active = true
+        AND me.approval_status = 'approved'
+        AND me.role::text IN ('faculty', 'staff', 'dept_head', 'rmo')
     )
   );
 
 -- -----------------------------------------------------------------------------
--- 4. public.document_routes — Clean INSERT policy for active operational roles
+-- 5. public.document_routes — Clean INSERT & SELECT Policies
 -- -----------------------------------------------------------------------------
 CREATE POLICY "document_routes_authorized_insert"
   ON public.document_routes FOR INSERT
@@ -144,28 +158,54 @@ CREATE POLICY "document_routes_authorized_insert"
       WHERE me.id = (SELECT auth.uid())
         AND me.is_active = true
         AND me.approval_status = 'approved'
-        AND me.role IN (
-          'faculty',
-          'staff',
-          'dept_head',
-          'rmo',
-          'management'
-        )
+        AND me.role::text IN ('faculty', 'staff', 'dept_head', 'rmo')
         AND (
-          me.role = 'management'
-          OR public.can_access_document(document_id, (SELECT auth.uid()))
+          public.can_access_document(document_id, (SELECT auth.uid()))
           OR EXISTS (
             SELECT 1
             FROM public.documents d
             WHERE d.id = document_routes.document_id
-              AND d.created_by = (SELECT auth.uid())
+              AND (
+                d.created_by = (SELECT auth.uid())
+                OR d.current_holder_id = (SELECT auth.uid())
+                OR d.origin_campus_id = me.campus_id
+                OR d.current_campus_id = me.campus_id
+              )
           )
         )
     )
   );
 
+DROP POLICY IF EXISTS "document_routes_authorized_read" ON public.document_routes;
+CREATE POLICY "document_routes_authorized_read"
+  ON public.document_routes FOR SELECT
+  TO authenticated
+  USING (
+    acted_by = (SELECT auth.uid())
+    OR public.can_access_document(document_id, (SELECT auth.uid()))
+  );
+
 -- -----------------------------------------------------------------------------
--- 5. public.notifications — Allow inter-campus recipient notifications
+-- 6. public.audit_logs — Allow active operational roles to log intake events
+-- -----------------------------------------------------------------------------
+DROP POLICY IF EXISTS "audit_logs_authenticated_insert" ON public.audit_logs;
+CREATE POLICY "audit_logs_authenticated_insert"
+  ON public.audit_logs FOR INSERT
+  TO authenticated
+  WITH CHECK (
+    actor_id = (SELECT auth.uid())
+    AND EXISTS (
+      SELECT 1
+      FROM public.profiles me
+      WHERE me.id = (SELECT auth.uid())
+        AND me.is_active = true
+        AND me.approval_status = 'approved'
+    )
+  );
+
+-- -----------------------------------------------------------------------------
+-- 7. public.notifications — Allow authenticated senders & SECURITY DEFINER
+--    triggers to dispatch notifications cleanly
 -- -----------------------------------------------------------------------------
 DROP POLICY IF EXISTS "notifications_staff_insert" ON public.notifications;
 CREATE POLICY "notifications_staff_insert"
@@ -178,7 +218,7 @@ CREATE POLICY "notifications_staff_insert"
       WHERE me.id = (SELECT auth.uid())
         AND me.is_active = true
         AND me.approval_status = 'approved'
-        AND me.role IN (
+        AND me.role::text IN (
           'superadmin',
           'campus_admin',
           'management',
@@ -186,62 +226,6 @@ CREATE POLICY "notifications_staff_insert"
           'dept_head',
           'faculty',
           'staff'
-        )
-    )
-  );
-
--- -----------------------------------------------------------------------------
--- 6. public.audit_logs — Allow active authorized roles to record audit logs
--- -----------------------------------------------------------------------------
-DROP POLICY IF EXISTS "audit_logs_authorized_insert" ON public.audit_logs;
-CREATE POLICY "audit_logs_authorized_insert"
-  ON public.audit_logs FOR INSERT
-  TO authenticated
-  WITH CHECK (
-    actor_id = (SELECT auth.uid())
-    AND actor_role = private.current_user_role()
-    AND private.current_user_role() IN (
-      'superadmin',
-      'campus_admin',
-      'management',
-      'rmo',
-      'dept_head',
-      'faculty',
-      'staff'
-    )
-    AND (
-      private.current_user_role() IN ('superadmin', 'management')
-      OR campus_id IS NULL
-      OR campus_id = private.current_user_campus_id()
-    )
-  );
-
--- -----------------------------------------------------------------------------
--- 7. storage.objects (`document-files`) — Allow active operational roles to
---    upload attachments (blocks superadmin, campus_admin, and student)
--- -----------------------------------------------------------------------------
-DROP POLICY IF EXISTS "document_files_rmo_insert" ON storage.objects;
-CREATE POLICY "document_files_rmo_insert"
-  ON storage.objects FOR INSERT
-  TO authenticated
-  WITH CHECK (
-    bucket_id = 'document-files'
-    AND EXISTS (
-      SELECT 1
-      FROM public.profiles me
-      WHERE me.id = (SELECT auth.uid())
-        AND me.is_active = true
-        AND me.approval_status = 'approved'
-        AND me.role IN (
-          'faculty',
-          'staff',
-          'dept_head',
-          'rmo',
-          'management'
-        )
-        AND (
-          me.role = 'management'
-          OR (storage.foldername(name))[1] = private.current_user_campus_slug()
         )
     )
   );

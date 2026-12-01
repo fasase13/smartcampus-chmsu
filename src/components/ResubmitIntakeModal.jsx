@@ -54,10 +54,14 @@ export default function ResubmitIntakeModal({
   const [priority, setPriority] = useState(doc?.priority || "routine");
   const [description, setDescription] = useState(doc?.description || "");
   const [destCampusId, setDestCampusId] = useState(
-    doc?.current_campus_id || campus?.id || ""
+    doc?.destination_campus_id || doc?.current_campus_id || campus?.id || ""
   );
-  const [destOffice, setDestOffice] = useState(doc?.current_office || "");
-  const [recipientId, setRecipientId] = useState(doc?.current_holder_id || "");
+  const [destOffice, setDestOffice] = useState(
+    doc?.destination_office || doc?.current_office || ""
+  );
+  const [recipientId, setRecipientId] = useState(
+    doc?.requested_recipient_id || doc?.current_holder_id || ""
+  );
   const [attachedFile, setAttachedFile] = useState(null);
 
   const [eligibleRecipients, setEligibleRecipients] = useState([]);
@@ -117,8 +121,8 @@ export default function ResubmitIntakeModal({
   );
 
   useEffect(() => {
-    const cId = doc?.current_campus_id;
-    const cleanOffice = doc?.current_office?.trim();
+    const cId = doc?.destination_campus_id || doc?.current_campus_id;
+    const cleanOffice = (doc?.destination_office || doc?.current_office || "").trim();
     if (!cId || !cleanOffice) return;
 
     let cancelled = false;
@@ -143,7 +147,13 @@ export default function ResubmitIntakeModal({
     return () => {
       cancelled = true;
     };
-  }, [doc?.current_campus_id, doc?.current_office, profile?.id]);
+  }, [
+    doc?.destination_campus_id,
+    doc?.current_campus_id,
+    doc?.destination_office,
+    doc?.current_office,
+    profile?.id,
+  ]);
 
   if (!doc) return null;
 

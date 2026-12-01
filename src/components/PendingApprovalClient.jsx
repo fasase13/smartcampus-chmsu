@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -18,6 +18,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import { useSupabaseRealtime } from "@/hooks/useSupabaseRealtime";
 import { ROLE_LABELS, getDefaultRouteForRole } from "@/lib/constants";
 
 export default function PendingApprovalClient({ initialProfile, userId }) {
@@ -27,55 +28,83 @@ export default function PendingApprovalClient({ initialProfile, userId }) {
   const [signingOut, setSigningOut] = useState(false);
   const [statusMessage, setStatusMessage] = useState("");
 
+  const syncProfileStatus = useCallback(
+    async ({ silent = false } = {}) => {
+      if (!userId) return;
+      if (!silent) {
+        setChecking(true);
+        setStatusMessage("");
+      }
+      try {
+        const supabase = createClient();
+        const { data, error } = await supabase
+          .from("profiles")
+          .select(
+            "id, campus_id, full_name, role, requested_role, employee_or_student_id, approval_status, review_notes, rejection_reason, department, program_or_course, office_location, is_active, campuses:campus_id(id, code, slug, name)"
+          )
+          .eq("id", userId)
+          .single();
+
+        if (error || !data) {
+          if (!silent) {
+            setStatusMessage(
+              "Unable to refresh your account status right now. Please try again."
+            );
+          }
+          return;
+        }
+
+        setProfile(data);
+
+        if (data.approval_status === "returned") {
+          router.push("/register/complete");
+          router.refresh();
+          return;
+        }
+
+        if (data.is_active && data.approval_status === "approved") {
+          const campusSlug = data.campuses?.slug ?? "talisay";
+          router.push(getDefaultRouteForRole(data.role, campusSlug));
+          router.refresh();
+          return;
+        }
+
+        if (!silent) {
+          if (data.approval_status === "rejected") {
+            setStatusMessage("Your registration status is currently Declined.");
+          } else if (data.approval_status === "pending") {
+            setStatusMessage(
+              "Still pending review by your Campus Admin or Superadmin. Please check back shortly."
+            );
+          } else {
+            setStatusMessage(
+              "Your account is currently inactive. Please contact your campus ICT/Admin office."
+            );
+          }
+        }
+      } finally {
+        if (!silent) {
+          setChecking(false);
+        }
+      }
+    },
+    [router, userId]
+  );
+
+  // Live Realtime subscription so Approve / Return / Reject updates immediately
+  useSupabaseRealtime({
+    channelName: userId ? `pending-approval-${userId}` : "",
+    enabled: Boolean(userId),
+    tables: userId
+      ? [{ table: "profiles", event: "UPDATE", filter: `id=eq.${userId}` }]
+      : [],
+    onEvent: () => {
+      syncProfileStatus({ silent: true });
+    },
+  });
+
   async function handleCheckStatus() {
-    setChecking(true);
-    setStatusMessage("");
-    try {
-      const supabase = createClient();
-      const { data, error } = await supabase
-        .from("profiles")
-        .select(
-          "id, campus_id, full_name, role, requested_role, employee_or_student_id, approval_status, review_notes, rejection_reason, department, program_or_course, office_location, is_active, campuses:campus_id(id, code, slug, name)"
-        )
-        .eq("id", userId)
-        .single();
-
-      if (error || !data) {
-        setStatusMessage(
-          "Unable to refresh your account status right now. Please try again."
-        );
-        return;
-      }
-
-      setProfile(data);
-
-      if (data.approval_status === "returned") {
-        router.push("/register/complete");
-        router.refresh();
-        return;
-      }
-
-      if (data.is_active && data.approval_status === "approved") {
-        const campusSlug = data.campuses?.slug ?? "talisay";
-        router.push(getDefaultRouteForRole(data.role, campusSlug));
-        router.refresh();
-        return;
-      }
-
-      if (data.approval_status === "rejected") {
-        setStatusMessage("Your registration status is currently Declined.");
-      } else if (data.approval_status === "pending") {
-        setStatusMessage(
-          "Still pending review by your Campus Admin or Superadmin. Please check back shortly."
-        );
-      } else {
-        setStatusMessage(
-          "Your account is currently inactive. Please contact your campus ICT/Admin office."
-        );
-      }
-    } finally {
-      setChecking(false);
-    }
+    await syncProfileStatus({ silent: false });
   }
 
   async function handleSignOut() {

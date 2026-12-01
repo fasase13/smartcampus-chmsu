@@ -20,6 +20,7 @@ import {
   X,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import { useSupabaseRealtime } from "@/hooks/useSupabaseRealtime";
 import {
   ANNOUNCEMENT_CATEGORIES,
   ANNOUNCEMENT_PRIORITIES,
@@ -129,21 +130,11 @@ export default function AnnouncementsAvailabilityPanel({
     [campus.id]
   );
 
-  useEffect(() => {
-    const supabase = createClient();
-    const channel = supabase
-      .channel(`rmo-announcements-${campus.slug}-${profile.id}`)
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "announcements" },
-        () => refreshAnnouncements()
-      )
-      .subscribe();
-
-    return () => {
-      supabase.removeChannel(channel);
-    };
-  }, [campus.slug, profile.id, refreshAnnouncements]);
+  useSupabaseRealtime({
+    channelName: `rmo-announcements-${campus.slug}-${profile.id}`,
+    tables: ["announcements"],
+    onEvent: () => refreshAnnouncements(),
+  });
 
   async function updateAvailability(overrides = {}) {
     if (!isTeaching) return;

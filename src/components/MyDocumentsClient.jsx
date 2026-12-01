@@ -23,6 +23,7 @@ import {
   X,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import { useSupabaseRealtime } from "@/hooks/useSupabaseRealtime";
 import {
   DOCUMENT_PRIORITIES,
   DOCUMENT_STATUS_META,
@@ -116,16 +117,21 @@ export default function MyDocumentsClient({
   );
 
   const isRmoUser = profile?.role === ROLES.RMO;
+  const isFacultyOrStaff =
+    profile?.role === ROLES.FACULTY || profile?.role === ROLES.STAFF;
   const canMutateCustody = OPERATIONAL_CUSTODIAN_ROLES.includes(profile?.role);
 
   // Documents List & Filter Tabs
   const [documents, setDocuments] = useState(initialDocuments);
   const [filterTab, setFilterTab] = useState(
-    initialBucket === "pending_verification" && isRmoUser
+    initialBucket === "pending_verification" && isFacultyOrStaff
       ? "pending_verification"
-      : initialBucket || "incoming"
+      : initialBucket === "pending_verification"
+        ? "incoming"
+        : initialBucket || "incoming"
   );
   const [searchQuery, setSearchQuery] = useState("");
+  const [recipientNames, setRecipientNames] = useState({});
 
   // Selected Document, Routing History & Workflow Modals
   const [activeDoc, setActiveDoc] = useState(null);
@@ -201,7 +207,7 @@ export default function MyDocumentsClient({
     const { data } = await supabase
       .from("documents")
       .select(
-        "id, tracking_code, qr_token, origin_campus_id, current_campus_id, title, description, document_type, priority, status, sender_name, sender_office, current_office, current_holder_id, created_by, file_path, file_name, file_mime_type, file_size_bytes, sla_hours, due_at, is_delayed, delayed_at, completed_at, rmo_remarks, created_at, updated_at"
+        "id, tracking_code, qr_token, origin_campus_id, current_campus_id, destination_campus_id, title, description, document_type, priority, status, sender_name, sender_office, current_office, destination_office, current_holder_id, requested_recipient_id, created_by, file_path, file_name, file_mime_type, file_size_bytes, sla_hours, due_at, is_delayed, delayed_at, completed_at, rmo_remarks, created_at, updated_at"
       )
       .order("updated_at", { ascending: false })
       .limit(150);
@@ -235,32 +241,17 @@ export default function MyDocumentsClient({
     }
   }, []);
 
-  // Supabase Realtime sync on documents & document_routes
-  useEffect(() => {
-    const supabase = createClient();
-    const channel = supabase
-      .channel(`my-documents-${campus?.slug ?? "campus"}-${profile.id}`)
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "documents" },
-        () => refreshDocuments()
-      )
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "document_routes" },
-        (payload) => {
-          refreshDocuments();
-          if (activeDoc && payload.new?.document_id === activeDoc.id) {
-            loadRoutes(activeDoc.id);
-          }
-        }
-      )
-      .subscribe();
-
-    return () => {
-      supabase.removeChannel(channel);
-    };
-  }, [activeDoc, campus?.slug, loadRoutes, profile.id, refreshDocuments]);
+  // Supabase Realtime sync on documents & document_routes (debounced + focus re-sync)
+  useSupabaseRealtime({
+    channelName: `my-documents-${campus?.slug ?? "campus"}-${profile.id}`,
+    tables: ["documents", "document_routes"],
+    onEvent: () => {
+      refreshDocuments();
+      if (activeDoc?.id) {
+        loadRoutes(activeDoc.id);
+      }
+    },
+  });
 
   async function selectDocument(doc) {
     setActiveDoc(doc);
@@ -564,16 +555,18 @@ export default function MyDocumentsClient({
   }
 
   // Categorized buckets
+  // Faculty & Staff author pre-verification submissions (pending RMO review or returned by RMO)
   const pendingVerificationDocs = useMemo(
     () =>
-      isRmoUser
+      isFacultyOrStaff
         ? documents.filter(
             (d) =>
-              d.status === "pending_rmo_verification" &&
-              d.origin_campus_id === campus?.id
+              d.created_by === profile.id &&
+              (d.status === "pending_rmo_verification" ||
+                d.status === "returned_by_rmo")
           )
         : [],
-    [campus?.id, documents, isRmoUser]
+    [documents, isFacultyOrStaff, profile.id]
   );
 
   const incomingDocs = useMemo(
@@ -612,7 +605,7 @@ export default function MyDocumentsClient({
   );
 
   const activeBucket = useMemo(() => {
-    if (filterTab === "pending_verification" && isRmoUser) {
+    if (filterTab === "pending_verification" && isFacultyOrStaff) {
       return pendingVerificationDocs;
     }
     if (filterTab === "incoming") return incomingDocs;
@@ -623,7 +616,7 @@ export default function MyDocumentsClient({
     filterTab,
     incomingDocs,
     inProgressDocs,
-    isRmoUser,
+    isFacultyOrStaff,
     pendingVerificationDocs,
     processedDocs,
     sentByMeDocs,
@@ -679,8 +672,34 @@ export default function MyDocumentsClient({
 
   const isCurrentCustodian = canReceiveCurrentDoc || canActOnReceivedDoc;
 
+  const activeRequestedRecipientId =
+    activeDoc?.requested_recipient_id || activeDoc?.current_holder_id || null;
+
+  useEffect(() => {
+    if (!activeRequestedRecipientId || recipientNames[activeRequestedRecipientId]) {
+      return;
+    }
+    let cancelled = false;
+    const supabase = createClient();
+    supabase
+      .from("profiles")
+      .select("id, full_name")
+      .eq("id", activeRequestedRecipientId)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (cancelled || !data) return;
+        setRecipientNames((prev) => ({
+          ...prev,
+          [data.id]: data.full_name,
+        }));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeRequestedRecipientId, recipientNames]);
+
   const bucketTabs = [
-    ...(isRmoUser
+    ...(isFacultyOrStaff
       ? [
           {
             id: "pending_verification",
@@ -767,7 +786,7 @@ export default function MyDocumentsClient({
                 key={tab.id}
                 type="button"
                 onClick={() => setFilterTab(tab.id)}
-                className={`inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
+                className={`inline-flex cursor-pointer items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
                   active
                     ? "bg-chmsu-forest text-white"
                     : "border border-chmsu-border bg-chmsu-canvas text-slate-700 hover:border-chmsu-green"
@@ -870,7 +889,9 @@ export default function MyDocumentsClient({
                     <p className="mt-0.5 truncate text-xs text-slate-500">
                       {campusMap[doc.origin_campus_id]?.name ?? "?"} &rarr;{" "}
                       <span className="font-semibold text-chmsu-navy">
-                        {doc.current_office}
+                        {isUnverifiedStatus(doc.status)
+                          ? doc.destination_office || doc.current_office
+                          : doc.current_office}
                       </span>
                     </p>
                   </button>
@@ -908,7 +929,7 @@ export default function MyDocumentsClient({
                       <p className="mt-0.5 text-amber-900">
                         {isRmoUser
                           ? "Review submitted details and attachment, assign an official SLA Target, and dispatch or return to sender."
-                          : "Awaiting verification and SLA assignment from your campus Records Management Office (RMO)."}
+                          : "Your submission is currently held at your campus Records Management Office (RMO). The QR routing slip and SLA timer will activate once RMO verifies and dispatches it."}
                       </p>
                     </div>
                   </div>
@@ -1027,13 +1048,33 @@ export default function MyDocumentsClient({
               <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-3">
                 <div className="rounded-xl bg-chmsu-canvas p-3">
                   <p className="font-semibold uppercase text-slate-500">
-                    Route
+                    {isDocUnverified ? "Requested Destination" : "Route"}
                   </p>
                   <p className="mt-0.5 font-bold text-chmsu-navy">
                     {campusMap[activeDoc.origin_campus_id]?.name ?? "?"} &rarr;{" "}
-                    {campusMap[activeDoc.current_campus_id]?.name ?? "?"}
+                    {campusMap[
+                      isDocUnverified
+                        ? activeDoc.destination_campus_id ||
+                          activeDoc.current_campus_id
+                        : activeDoc.current_campus_id
+                    ]?.name ?? "?"}
                   </p>
-                  <p className="text-slate-600">{activeDoc.current_office}</p>
+                  <p className="text-slate-600">
+                    {isDocUnverified
+                      ? activeDoc.destination_office || activeDoc.current_office
+                      : activeDoc.current_office}
+                  </p>
+                  {isDocUnverified && (
+                    <p className="mt-1 text-[11px] text-slate-500">
+                      Recipient:{" "}
+                      <span className="font-semibold text-slate-700">
+                        {activeRequestedRecipientId
+                          ? recipientNames[activeRequestedRecipientId] ||
+                            "Assigned Recipient"
+                          : "Any authorized office staff"}
+                      </span>
+                    </p>
+                  )}
                 </div>
 
                 <div className="rounded-xl bg-chmsu-canvas p-3">
