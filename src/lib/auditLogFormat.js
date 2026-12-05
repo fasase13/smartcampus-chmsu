@@ -14,6 +14,8 @@ const EXACT_ACTION_LABELS = {
   "document.rmo_verified_dispatched": "Verified & Dispatched by RMO",
   "document.rmo_returned_intake": "Returned by RMO for Correction",
   "document.intake_resubmitted": "Resubmitted for RMO Verification",
+  "document.completed_by_sender": "Document Completed by Original Sender",
+  "document.sla_delay_flagged": "SLA Delay Flagged",
   registered: "Document Registered",
   dispatched: "Document Dispatched",
   received: "Document Received",

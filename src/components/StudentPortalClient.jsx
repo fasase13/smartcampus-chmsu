@@ -214,8 +214,8 @@ export default function StudentPortalClient({
     },
     {
       id: "instructors",
-      label: "Instructor Locator",
-      desktopLabel: "Instructor Locator",
+      label: "Instructors",
+      desktopLabel: "Instructors",
       icon: Users,
     },
     {

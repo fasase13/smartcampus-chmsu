@@ -11,6 +11,7 @@ const VALID_CAMPUS_ADMIN_TABS = new Set([
   "users",
   "registrations",
   "announcements",
+  "records",
   "reports",
   "profile",
 ]);
@@ -21,7 +22,7 @@ export default async function CampusAdminPage({ params, searchParams }) {
   const rawTab = String(resolvedSearchParams?.tab ?? "").toLowerCase();
   const initialTab =
     rawTab === "documents" || rawTab === "alerts"
-      ? "dashboard"
+      ? "records"
       : VALID_CAMPUS_ADMIN_TABS.has(rawTab)
         ? rawTab
         : "dashboard";
@@ -72,7 +73,19 @@ export default async function CampusAdminPage({ params, searchParams }) {
     redirect(`/${assignedSlug}/admin?error=campus_restricted`);
   }
 
-  const [usersRes, announcementsRes, auditLogsRes] = await Promise.all([
+  const [
+    allCampusesRes,
+    usersRes,
+    announcementsRes,
+    documentsRes,
+    auditLogsRes,
+  ] = await Promise.all([
+    supabase
+      .from("campuses")
+      .select("id, code, slug, name, is_main")
+      .eq("is_active", true)
+      .order("is_main", { ascending: false })
+      .order("name", { ascending: true }),
     supabase
       .from("profiles")
       .select(
@@ -83,12 +96,22 @@ export default async function CampusAdminPage({ params, searchParams }) {
     supabase
       .from("announcements")
       .select(
-        "id, campus_id, author_id, title, body, category, priority, is_public, is_pinned, published_at, is_active, created_at, attachment_url, attachment_path, attachment_name, attachment_type, attachment_size"
+        "id, campus_id, author_id, title, body, category, priority, is_public, is_pinned, published_at, is_active, created_at, attachment_url, attachment_path, attachment_name, attachment_type, attachment_size, author:author_id(full_name)"
       )
-      .eq("campus_id", campus.id)
+      .or(`campus_id.eq.${campus.id},campus_id.is.null`)
       .order("is_pinned", { ascending: false })
       .order("created_at", { ascending: false })
       .limit(150),
+    supabase
+      .from("documents")
+      .select(
+        "id, tracking_code, qr_token, campus_id, origin_campus_id, current_campus_id, destination_campus_id, is_cross_campus, title, description, document_type, priority, status, sender_name, sender_office, current_office, destination_office, current_holder_id, requested_recipient_id, created_by, file_path, file_name, file_mime_type, file_size_bytes, sla_hours, due_at, is_delayed, delayed_at, completed_at, rmo_remarks, created_at, updated_at, requested_recipient:requested_recipient_id(full_name), current_holder:current_holder_id(full_name), document_routes(campus_id, to_office, action, to_user_id, acted_by, created_at, to_user:to_user_id(full_name, role), actor:acted_by(full_name, role))"
+      )
+      .or(
+        `campus_id.eq.${campus.id},origin_campus_id.eq.${campus.id},current_campus_id.eq.${campus.id}`
+      )
+      .order("created_at", { ascending: false })
+      .limit(400),
     supabase
       .from("audit_logs")
       .select(
@@ -99,9 +122,8 @@ export default async function CampusAdminPage({ params, searchParams }) {
       .limit(400),
   ]);
 
-  const scopedAuditLogs = (auditLogsRes.data ?? []).filter((log) => {
+  const campusLogs = (auditLogsRes.data ?? []).filter((log) => {
     if (log.campus_id !== campus.id) return false;
-    if (isDocumentLog(log)) return false;
     const metaRole = String(log.metadata?.role ?? "").toLowerCase();
     const actorRole = String(
       log.actor?.role ?? log.actor_role ?? ""
@@ -113,18 +135,26 @@ export default async function CampusAdminPage({ params, searchParams }) {
     ) {
       return false;
     }
-    if (!log.actor || log.actor.campus_id !== campus.id) return false;
     return true;
   });
+
+  const scopedSystemLogs = campusLogs.filter(
+    (log) =>
+      !isDocumentLog(log) && log.actor && log.actor.campus_id === campus.id
+  );
+  const scopedDocumentLogs = campusLogs.filter((log) => isDocumentLog(log));
 
   return (
     <CampusAdminPortalClient
       profile={profile}
       campus={campus}
+      allCampuses={allCampusesRes.data ?? []}
       initialTab={initialTab}
       initialUsers={usersRes.data ?? []}
       initialAnnouncements={announcementsRes.data ?? []}
-      initialAuditLogs={scopedAuditLogs}
+      initialDocuments={documentsRes.data ?? []}
+      initialAuditLogs={scopedSystemLogs}
+      initialDocumentLogs={scopedDocumentLogs}
     />
   );
 }

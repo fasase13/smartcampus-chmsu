@@ -4,11 +4,15 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   Activity,
+  Archive,
+  Building2,
   CheckCircle2,
   Clock,
   CreditCard,
+  Download,
   Edit3,
   Eye,
+  Globe,
   LayoutDashboard,
   Loader2,
   Megaphone,
@@ -25,6 +29,7 @@ import { createClient } from "@/lib/supabase/client";
 import { useSupabaseRealtime } from "@/hooks/useSupabaseRealtime";
 import RegistrationReviewModal from "@/components/RegistrationReviewModal";
 import UserDetailsModal from "@/components/UserDetailsModal";
+import AdminRecordsPanel from "@/components/AdminRecordsPanel";
 import LiveNotificationBell from "@/components/LiveNotificationBell";
 import HeaderAccountMenu from "@/components/HeaderAccountMenu";
 import {
@@ -75,12 +80,6 @@ const CAMPUS_ROLE_SPECS = [
     label: "Records Management Officers (RMO)",
     shortLabel: "RMO",
     color: "#EF4444",
-  },
-  {
-    role: ROLES.MANAGEMENT,
-    label: "Institutional Management",
-    shortLabel: "Management",
-    color: "#7C3AED",
   },
 ];
 
@@ -139,10 +138,13 @@ const EMPTY_ANNOUNCEMENT = {
 export default function CampusAdminPortalClient({
   profile,
   campus,
+  allCampuses = [],
   initialTab = "dashboard",
   initialUsers,
   initialAnnouncements,
+  initialDocuments = [],
   initialAuditLogs = [],
+  initialDocumentLogs = [],
 }) {
   const router = useRouter();
   const campusAdminTitle = getCampusAdminTitle(campus.slug, campus.name);
@@ -150,7 +152,7 @@ export default function CampusAdminPortalClient({
 
   const normalizedInitialTab =
     initialTab === "documents" || initialTab === "alerts"
-      ? "dashboard"
+      ? "records"
       : initialTab || "dashboard";
   const [activeTab, setActiveTab] = useState(normalizedInitialTab);
   const [signingOut, setSigningOut] = useState(false);
@@ -160,7 +162,12 @@ export default function CampusAdminPortalClient({
 
   const [users, setUsers] = useState(initialUsers);
   const [announcements, setAnnouncements] = useState(initialAnnouncements);
+  const [documents, setDocuments] = useState(initialDocuments);
   const [auditLogs, setAuditLogs] = useState(initialAuditLogs);
+  const [documentLogs, setDocumentLogs] = useState(initialDocumentLogs);
+  const [announcementSubTab, setAnnouncementSubTab] = useState("all");
+  const [reportSubTab, setReportSubTab] = useState("system");
+  const [docLogSearch, setDocLogSearch] = useState("");
 
   // Dashboard donut hover state
   const [hoveredRole, setHoveredRole] = useState(null);
@@ -207,13 +214,28 @@ export default function CampusAdminPortalClient({
     const { data } = await supabase
       .from("announcements")
       .select(
-        "id, campus_id, author_id, title, body, category, priority, is_public, is_pinned, published_at, is_active, created_at, attachment_url, attachment_path, attachment_name, attachment_type, attachment_size"
+        "id, campus_id, author_id, title, body, category, priority, is_public, is_pinned, published_at, is_active, created_at, attachment_url, attachment_path, attachment_name, attachment_type, attachment_size, author:author_id(full_name)"
       )
-      .eq("campus_id", campus.id)
+      .or(`campus_id.eq.${campus.id},campus_id.is.null`)
       .order("is_pinned", { ascending: false })
       .order("created_at", { ascending: false })
       .limit(150);
     if (data) setAnnouncements(data);
+  }, [campus.id]);
+
+  const refreshDocuments = useCallback(async () => {
+    const supabase = createClient();
+    const { data } = await supabase
+      .from("documents")
+      .select(
+        "id, tracking_code, qr_token, campus_id, origin_campus_id, current_campus_id, destination_campus_id, is_cross_campus, title, description, document_type, priority, status, sender_name, sender_office, current_office, destination_office, current_holder_id, requested_recipient_id, created_by, file_path, file_name, file_mime_type, file_size_bytes, sla_hours, due_at, is_delayed, delayed_at, completed_at, rmo_remarks, created_at, updated_at, requested_recipient:requested_recipient_id(full_name), current_holder:current_holder_id(full_name), document_routes(campus_id, to_office, action, to_user_id, acted_by, created_at, to_user:to_user_id(full_name, role), actor:acted_by(full_name, role))"
+      )
+      .or(
+        `campus_id.eq.${campus.id},origin_campus_id.eq.${campus.id},current_campus_id.eq.${campus.id}`
+      )
+      .order("created_at", { ascending: false })
+      .limit(400);
+    if (data) setDocuments(data);
   }, [campus.id]);
 
   const refreshAuditLogs = useCallback(async () => {
@@ -226,7 +248,20 @@ export default function CampusAdminPortalClient({
       .eq("campus_id", campus.id)
       .order("created_at", { ascending: false })
       .limit(400);
-    if (data) setAuditLogs(data);
+    if (data) {
+      const nonSuper = data.filter((log) => {
+        const actorRole = String(
+          log.actor?.role ?? log.actor_role ?? ""
+        ).toLowerCase();
+        return actorRole !== ROLES.SUPERADMIN;
+      });
+      setAuditLogs(
+        nonSuper.filter(
+          (l) => !isDocumentLog(l) && l.actor && l.actor.campus_id === campus.id
+        )
+      );
+      setDocumentLogs(nonSuper.filter((l) => isDocumentLog(l)));
+    }
   }, [campus.id]);
 
   // Background Realtime sync scoped to campus (debounced + focus re-sync)
@@ -234,17 +269,15 @@ export default function CampusAdminPortalClient({
     channelName: `campus-admin-${campus.slug}-${profile.id}`,
     tables: [
       { table: "profiles", event: "*", filter: `campus_id=eq.${campus.id}` },
-      {
-        table: "announcements",
-        event: "*",
-        filter: `campus_id=eq.${campus.id}`,
-      },
+      "announcements",
+      "documents",
       { table: "audit_logs", event: "*", filter: `campus_id=eq.${campus.id}` },
     ],
     onEvent: (payload) => {
       if (!payload || payload.eventType === "FOCUS_SYNC") {
         refreshUsers();
         refreshAnnouncements();
+        refreshDocuments();
         refreshAuditLogs();
         return;
       }
@@ -252,6 +285,8 @@ export default function CampusAdminPortalClient({
         refreshUsers();
       } else if (payload.table === "announcements") {
         refreshAnnouncements();
+      } else if (payload.table === "documents") {
+        refreshDocuments();
       } else if (payload.table === "audit_logs") {
         refreshAuditLogs();
       }
@@ -645,15 +680,16 @@ export default function CampusAdminPortalClient({
 
   const navTabs = [
     { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
-    { id: "users", label: "Campus Users", icon: Users },
+    { id: "users", label: "Platform Users", icon: Users },
     {
       id: "registrations",
-      label: "Campus Registrations",
+      label: "Registrations",
       icon: UserCheck,
       badge: pendingRegistrations.length,
     },
-    { id: "announcements", label: "Campus Announcements", icon: Megaphone },
-    { id: "reports", label: "Campus Reports", icon: Activity },
+    { id: "announcements", label: "Announcements", icon: Megaphone },
+    { id: "records", label: "Records", icon: Archive },
+    { id: "reports", label: "Reports", icon: Activity },
   ];
 
   return (
@@ -1370,19 +1406,65 @@ export default function CampusAdminPortalClient({
                 </form>
               )}
 
-              <div className="flex items-center justify-between gap-3">
-                <h2 className="text-sm font-bold text-slate-700">
-                  Published Announcements ({announcements.length})
-                </h2>
+              {/* Crisp Rectangular Sub-Tabs: All Announcements (University-Wide + Campus) vs My Published */}
+              <div className="flex flex-wrap gap-2">
+                {[
+                  {
+                    id: "all",
+                    label: "All Announcements",
+                    count: announcements.length,
+                  },
+                  {
+                    id: "mine",
+                    label: "My Published Announcements",
+                    count: announcements.filter(
+                      (a) => a.author_id === profile.id
+                    ).length,
+                  },
+                ].map((tab) => {
+                  const active = announcementSubTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setAnnouncementSubTab(tab.id)}
+                      className={`inline-flex cursor-pointer items-center gap-2 rounded-lg px-4 py-2 text-xs font-bold transition ${
+                        active
+                          ? "bg-[#143D29] text-white"
+                          : "border border-chmsu-border bg-white text-slate-700 hover:border-chmsu-green"
+                      }`}
+                    >
+                      <span>{tab.label}</span>
+                      <span
+                        className={`rounded-md px-2 py-0.5 text-[10px] font-bold tabular-nums ${
+                          active
+                            ? "bg-white/20 text-white"
+                            : "bg-slate-100 text-slate-700"
+                        }`}
+                      >
+                        {tab.count}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
 
               <div className="space-y-3">
-                {announcements.length === 0 ? (
-                  <div className="rounded-2xl border border-chmsu-border bg-white p-8 text-center text-sm text-slate-500">
-                    No announcements published yet for CHMSU {campus.name}.
-                  </div>
-                ) : (
-                  announcements.map((item) => (
+                {(() => {
+                  const displayedAnnouncements =
+                    announcementSubTab === "mine"
+                      ? announcements.filter((a) => a.author_id === profile.id)
+                      : announcements;
+                  if (displayedAnnouncements.length === 0) {
+                    return (
+                      <div className="rounded-2xl border border-chmsu-border bg-white p-8 text-center text-sm text-slate-500">
+                        {announcementSubTab === "mine"
+                          ? "You have not published any announcements yet."
+                          : `No active announcements found for CHMSU ${campus.name}.`}
+                      </div>
+                    );
+                  }
+                  return displayedAnnouncements.map((item) => (
                     <article
                       key={item.id}
                       className="rounded-2xl border border-chmsu-border bg-white p-4"
@@ -1390,6 +1472,22 @@ export default function CampusAdminPortalClient({
                       <div className="flex flex-wrap items-start justify-between gap-2">
                         <div className="space-y-1">
                           <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold">
+                            <span
+                              className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-bold ${
+                                item.campus_id
+                                  ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                                  : "border-indigo-200 bg-indigo-50 text-indigo-800"
+                              }`}
+                            >
+                              {item.campus_id ? (
+                                <Building2 className="h-3 w-3" />
+                              ) : (
+                                <Globe className="h-3 w-3" />
+                              )}
+                              {item.campus_id
+                                ? `CHMSU ${campus.name}`
+                                : "University-Wide"}
+                            </span>
                             <span className="rounded-md bg-slate-100 px-2 py-0.5 uppercase text-slate-600">
                               {item.category}
                             </span>
@@ -1471,10 +1569,21 @@ export default function CampusAdminPortalClient({
                         </div>
                       </div>
                     </article>
-                  ))
-                )}
+                  ));
+                })()}
               </div>
             </div>
+          )}
+
+          {/* TAB 5: RECORDS (USER RECORDS + DOCUMENT RECORDS, SCOPED TO CAMPUS) */}
+          {activeTab === "records" && (
+            <AdminRecordsPanel
+              campus={campus}
+              allCampuses={allCampuses}
+              users={users}
+              documents={documents}
+              isSuperadmin={false}
+            />
           )}
 
           {/* TAB 2: CAMPUS USERS */}
@@ -1596,18 +1705,190 @@ export default function CampusAdminPortalClient({
             </div>
           )}
 
-          {/* TAB 5: CAMPUS REPORTS (SYSTEM LOGS ONLY — ZERO DOCUMENT LOGS) */}
+          {/* TAB 6: REPORTS (SYSTEM LOGS + DOCUMENT LOGS, SCOPED TO CAMPUS) */}
           {activeTab === "reports" && (
             <div className="space-y-4">
-              <div>
-                <h1 className="text-2xl font-bold text-chmsu-forest">
-                  Campus Reports &mdash; {campus.name}
-                </h1>
-                <p className="text-sm text-slate-600">
-                  Immutable authentication, user management, registration,
-                  privacy, and announcement activity logs for {campus.name}.
-                </p>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h1 className="text-2xl font-bold text-chmsu-forest">
+                    Reports &mdash; {campus.name}
+                  </h1>
+                  <p className="text-sm text-slate-600">
+                    Campus-scoped System Logs and Document Lifecycle Audit Logs
+                    for CHMSU {campus.name}.
+                  </p>
+                </div>
+
+                {reportSubTab === "document" && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const headers = [
+                        "Timestamp",
+                        "Actor",
+                        "Action",
+                        "Tracking Code",
+                      ];
+                      const rows = documentLogs.map((l) => [
+                        formatDateTime(l.created_at),
+                        l.actor?.full_name || "System",
+                        formatAuditActionLabel(l.action),
+                        l.metadata?.tracking_code || "",
+                      ]);
+                      const csv = [
+                        headers.join(","),
+                        ...rows.map((r) =>
+                          r
+                            .map((v) => `"${String(v ?? "").replace(/"/g, '""')}"`)
+                            .join(",")
+                        ),
+                      ].join("\r\n");
+                      const blob = new Blob([csv], {
+                        type: "text/csv;charset=utf-8;",
+                      });
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement("a");
+                      a.href = url;
+                      a.download = `chmsu-${campus.slug}-document-logs.csv`;
+                      a.click();
+                      URL.revokeObjectURL(url);
+                    }}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-chmsu-border bg-white px-3.5 py-2 text-xs font-semibold text-chmsu-forest hover:border-chmsu-green"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    Export Document Logs CSV
+                  </button>
+                )}
               </div>
+
+              {/* Crisp Rectangular Sub-Tabs */}
+              <div className="flex flex-wrap gap-2">
+                {[
+                  {
+                    id: "system",
+                    label: "System Logs",
+                    count: filteredCampusLogs.length,
+                  },
+                  {
+                    id: "document",
+                    label: "Document Logs",
+                    count: documentLogs.length,
+                  },
+                ].map((tab) => {
+                  const active = reportSubTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setReportSubTab(tab.id)}
+                      className={`inline-flex cursor-pointer items-center gap-2 rounded-lg px-4 py-2 text-xs font-bold transition ${
+                        active
+                          ? "bg-[#143D29] text-white"
+                          : "border border-chmsu-border bg-white text-slate-700 hover:border-chmsu-green"
+                      }`}
+                    >
+                      <span>{tab.label}</span>
+                      <span
+                        className={`rounded-md px-2 py-0.5 text-[10px] font-bold tabular-nums ${
+                          active
+                            ? "bg-white/20 text-white"
+                            : "bg-slate-100 text-slate-700"
+                        }`}
+                      >
+                        {tab.count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {reportSubTab === "document" ? (
+                <div className="space-y-3">
+                  <div className="rounded-2xl border border-chmsu-border bg-white p-4">
+                    <div className="relative">
+                      <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                      <input
+                        type="search"
+                        value={docLogSearch}
+                        onChange={(e) => setDocLogSearch(e.target.value)}
+                        placeholder="Search campus document logs by tracking code, actor, or action..."
+                        className="w-full rounded-xl border border-chmsu-border bg-chmsu-canvas py-2 pl-9 pr-3 text-sm outline-none focus:border-chmsu-green focus:bg-white"
+                      />
+                    </div>
+                  </div>
+                  <div className="overflow-hidden rounded-2xl border border-chmsu-border bg-white">
+                    {(() => {
+                      const q = docLogSearch.trim().toLowerCase();
+                      const filteredDocLogs = documentLogs.filter((l) => {
+                        if (!q) return true;
+                        return (
+                          formatAuditActionLabel(l.action)
+                            .toLowerCase()
+                            .includes(q) ||
+                          String(l.actor?.full_name ?? "")
+                            .toLowerCase()
+                            .includes(q) ||
+                          String(l.metadata?.tracking_code ?? "")
+                            .toLowerCase()
+                            .includes(q)
+                        );
+                      });
+                      if (filteredDocLogs.length === 0) {
+                        return (
+                          <p className="p-8 text-center text-sm text-slate-500">
+                            No campus document logs match your search.
+                          </p>
+                        );
+                      }
+                      return (
+                        <div className="overflow-x-auto">
+                          <table className="w-full min-w-[720px] border-collapse text-left text-sm">
+                            <thead>
+                              <tr className="border-b border-chmsu-border bg-chmsu-canvas text-xs font-semibold uppercase tracking-wide text-slate-600">
+                                <th className="whitespace-nowrap px-5 py-3 text-left">
+                                  Timestamp
+                                </th>
+                                <th className="px-4 py-3 text-left">
+                                  Actor / User
+                                </th>
+                                <th className="px-5 py-3 text-left">
+                                  Action Performed
+                                </th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-chmsu-border">
+                              {filteredDocLogs.slice(0, 150).map((log) => (
+                                <tr key={log.id} className="hover:bg-slate-50">
+                                  <td className="whitespace-nowrap px-5 py-3 text-xs text-slate-600 tabular-nums">
+                                    {formatDateTime(log.created_at)}
+                                  </td>
+                                  <td className="px-4 py-3 text-xs">
+                                    <p className="font-semibold text-slate-900">
+                                      {log.actor?.full_name || "System"}
+                                    </p>
+                                    {log.actor?.email && (
+                                      <p className="text-[11px] text-slate-500">
+                                        {log.actor.email}
+                                      </p>
+                                    )}
+                                  </td>
+                                  <td className="px-5 py-3 text-xs font-medium text-slate-800">
+                                    {formatAuditActionLabel(log.action)}
+                                    {log.metadata?.tracking_code
+                                      ? ` — ${log.metadata.tracking_code}`
+                                      : ""}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      );
+                    })()}
+                  </div>
+                </div>
+              ) : (
+                <>
 
               <div className="grid grid-cols-1 gap-2.5 rounded-2xl border border-chmsu-border bg-white p-4 sm:grid-cols-3">
                 <div className="relative sm:col-span-2">
@@ -1711,6 +1992,8 @@ export default function CampusAdminPortalClient({
                   </div>
                 )}
               </div>
+                </>
+              )}
             </div>
           )}
 

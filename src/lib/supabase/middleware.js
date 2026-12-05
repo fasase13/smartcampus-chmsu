@@ -82,7 +82,7 @@ export async function updateSession(request) {
     const { data } = await supabase
       .from("profiles")
       .select(
-        "role, is_active, approval_status, profile_completed, campus_id, campuses:campus_id(slug)"
+        "role, rmo_scope, is_active, approval_status, profile_completed, campus_id, campuses:campus_id(slug, is_main)"
       )
       .eq("id", user.id)
       .single();
@@ -283,12 +283,12 @@ export async function updateSession(request) {
     return supabaseResponse;
   }
 
-  // Cross-campus Institutional Management / Superadmin route: /management
+  // Retired standalone /management route -> redirect cleanly to unified /[campus]/rmo or /
   if (segments[0] === "management") {
     if (!user) {
       const loginUrl = request.nextUrl.clone();
       loginUrl.pathname = "/";
-      loginUrl.search = `?next=${encodeURIComponent(pathname)}`;
+      loginUrl.search = "";
       return redirectWithCookies(loginUrl, supabaseResponse);
     }
 
@@ -313,18 +313,14 @@ export async function updateSession(request) {
       return redirectWithCookies(pendingUrl, supabaseResponse);
     }
 
-    if (profile.role !== ROLES.MANAGEMENT) {
-      const userCampusSlug = profile.campuses?.slug ?? "talisay";
-      const unauthorizedUrl = request.nextUrl.clone();
-      unauthorizedUrl.pathname = getDefaultRouteForRole(
-        profile.role,
-        userCampusSlug
-      );
-      unauthorizedUrl.search = "?error=unauthorized";
-      return redirectWithCookies(unauthorizedUrl, supabaseResponse);
-    }
-
-    return supabaseResponse;
+    const userCampusSlug = profile.campuses?.slug ?? "talisay";
+    const targetUrl = request.nextUrl.clone();
+    targetUrl.pathname =
+      profile.role === ROLES.RMO || profile.role === "management"
+        ? `/${userCampusSlug}/rmo`
+        : getDefaultRouteForRole(profile.role, userCampusSlug);
+    targetUrl.search = "";
+    return redirectWithCookies(targetUrl, supabaseResponse);
   }
 
   const campusSlug = segments[0];

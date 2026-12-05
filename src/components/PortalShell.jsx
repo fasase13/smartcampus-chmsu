@@ -55,20 +55,13 @@ export default function PortalShell({
       visible: profile?.role === ROLES.CAMPUS_ADMIN,
     },
     {
-      href: "/management",
-      label: "Institutional Management",
-      icon: ShieldCheck,
-      visible: [ROLES.SUPERADMIN, ROLES.MANAGEMENT].includes(profile?.role),
-    },
-    {
       href: `/${campusSlug}/rmo`,
-      label: "RMO Intake & Registry",
+      label: "RMO Portal",
       icon: FilePlus2,
       visible: [
         ROLES.RMO,
         ROLES.CAMPUS_ADMIN,
         ROLES.SUPERADMIN,
-        ROLES.MANAGEMENT,
       ].includes(profile?.role),
     },
     {
@@ -87,7 +80,6 @@ export default function PortalShell({
         ROLES.STAFF,
         ROLES.CAMPUS_ADMIN,
         ROLES.SUPERADMIN,
-        ROLES.MANAGEMENT,
       ].includes(profile?.role),
     },
     {
@@ -103,7 +95,6 @@ export default function PortalShell({
         ROLES.RMO,
         ROLES.CAMPUS_ADMIN,
         ROLES.SUPERADMIN,
-        ROLES.MANAGEMENT,
       ].includes(profile?.role),
     },
   ]

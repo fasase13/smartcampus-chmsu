@@ -1025,8 +1025,8 @@ export default function ManagementPortalClient({
         onSelect={handleSelectTab}
         profile={profile}
         roleBadge={
-          profile?.role === ROLES.MANAGEMENT
-            ? "Institutional Management"
+          profile?.role === ROLES.RMO
+            ? "Records Management Officer"
             : ROLE_LABELS[profile.role] ?? profile.role
         }
         onSignOut={handleSignOut}

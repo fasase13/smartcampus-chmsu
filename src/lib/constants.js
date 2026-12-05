@@ -41,9 +41,43 @@ export const ROLES = {
   RMO: "rmo",
   FACULTY: "faculty",
   STAFF: "staff",
-  MANAGEMENT: "management",
   STUDENT: "student",
 };
+
+export const RMO_SCOPES = {
+  CENTRAL: "central_rmo",
+  CAMPUS: "campus_rmo",
+};
+
+export const RMO_SCOPE_LABELS = {
+  [RMO_SCOPES.CENTRAL]: "Central RMO",
+  [RMO_SCOPES.CAMPUS]: "Campus RMO",
+};
+
+export function getRmoTierInfo(profile, campus) {
+  if (!profile || profile.role !== ROLES.RMO) {
+    return { scope: null, label: null, isCentral: false };
+  }
+  const explicit = profile.rmo_scope;
+  const isMainCampus = Boolean(
+    campus?.is_main ||
+      campus?.slug === "talisay" ||
+      profile.campuses?.is_main ||
+      profile.campuses?.slug === "talisay"
+  );
+  const scope =
+    explicit === RMO_SCOPES.CENTRAL || explicit === RMO_SCOPES.CAMPUS
+      ? explicit
+      : isMainCampus
+        ? RMO_SCOPES.CENTRAL
+        : RMO_SCOPES.CAMPUS;
+  const isCentral = scope === RMO_SCOPES.CENTRAL;
+  return {
+    scope,
+    label: isCentral ? "Central RMO" : "Campus RMO",
+    isCentral,
+  };
+}
 
 export const ALL_ROLES = Object.values(ROLES);
 
@@ -63,7 +97,7 @@ export const CAMPUS_ADMIN_ASSIGNABLE_ROLES = [
   ROLES.RMO,
 ];
 
-export const CROSS_CAMPUS_ROLES = [ROLES.SUPERADMIN, ROLES.MANAGEMENT];
+export const CROSS_CAMPUS_ROLES = [ROLES.SUPERADMIN];
 
 export const ROLE_LABELS = {
   [ROLES.SUPERADMIN]: "Superadmin",
@@ -71,7 +105,6 @@ export const ROLE_LABELS = {
   [ROLES.RMO]: "Records Management Officer",
   [ROLES.FACULTY]: "Faculty",
   [ROLES.STAFF]: "Staff",
-  [ROLES.MANAGEMENT]: "Institutional Management",
   [ROLES.STUDENT]: "Student",
 };
 
@@ -92,13 +125,8 @@ export function getCampusAdminTitle(slug, fallbackName) {
  */
 export const PORTAL_ROLE_ACCESS = {
   admin: [ROLES.CAMPUS_ADMIN],
-  faculty: [
-    ROLES.FACULTY,
-    ROLES.STAFF,
-    ROLES.RMO,
-    ROLES.CAMPUS_ADMIN,
-    ROLES.SUPERADMIN,
-  ],
+  faculty: [ROLES.FACULTY, ROLES.SUPERADMIN],
+  staff: [ROLES.STAFF, ROLES.SUPERADMIN],
   student: [ROLES.STUDENT, ROLES.SUPERADMIN],
   rmo: [ROLES.RMO, ROLES.CAMPUS_ADMIN, ROLES.SUPERADMIN],
   office: [
@@ -116,12 +144,12 @@ export function getDefaultRouteForRole(role, campusSlug) {
       return "/superadmin";
     case ROLES.CAMPUS_ADMIN:
       return `/${campusSlug}/admin`;
-    case ROLES.MANAGEMENT:
-      return "/management";
+    case "management":
     case ROLES.RMO:
       return `/${campusSlug}/rmo`;
-    case ROLES.FACULTY:
     case ROLES.STAFF:
+      return `/${campusSlug}/staff`;
+    case ROLES.FACULTY:
     case "dept_head":
       return `/${campusSlug}/faculty`;
     case ROLES.STUDENT:

@@ -43,14 +43,23 @@ function formatFileSize(bytes) {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
+function isCrossCampusDoc(doc) {
+  if (!doc) return false;
+  if (typeof doc.is_cross_campus === "boolean") return doc.is_cross_campus;
+  const destId = doc.destination_campus_id || doc.current_campus_id;
+  return Boolean(doc.origin_campus_id && destId && doc.origin_campus_id !== destId);
+}
+
 export default function RmoPendingVerificationPanel({
   campus,
   allCampuses = [],
   initialDocuments = [],
+  isCentralRmo = false,
   onDocumentsChanged = null,
 }) {
   const [documents, setDocuments] = useState(initialDocuments);
   const [searchQuery, setSearchQuery] = useState("");
+  const [campusFilter, setCampusFilter] = useState("all");
   const [selectedDocId, setSelectedDocId] = useState(null);
   const [downloadingFile, setDownloadingFile] = useState(false);
   const [verifyModalState, setVerifyModalState] = useState(null);
@@ -70,7 +79,7 @@ export default function RmoPendingVerificationPanel({
     const { data } = await supabase
       .from("documents")
       .select(
-        "id, tracking_code, qr_token, origin_campus_id, current_campus_id, destination_campus_id, title, description, document_type, priority, status, sender_name, sender_office, current_office, destination_office, current_holder_id, requested_recipient_id, created_by, file_path, file_name, file_mime_type, file_size_bytes, sla_hours, due_at, is_delayed, delayed_at, completed_at, rmo_remarks, created_at, updated_at"
+        "id, tracking_code, qr_token, campus_id, origin_campus_id, current_campus_id, destination_campus_id, is_cross_campus, title, description, document_type, priority, status, sender_name, sender_office, current_office, destination_office, current_holder_id, requested_recipient_id, created_by, file_path, file_name, file_mime_type, file_size_bytes, sla_hours, due_at, is_delayed, delayed_at, completed_at, rmo_remarks, created_at, updated_at"
       )
       .order("created_at", { ascending: false })
       .limit(150);
@@ -92,12 +101,23 @@ export default function RmoPendingVerificationPanel({
 
   const pendingDocs = useMemo(
     () =>
-      documents.filter(
-        (d) =>
-          d.status === "pending_rmo_verification" &&
-          d.origin_campus_id === campusId
-      ),
-    [campusId, documents]
+      documents.filter((d) => {
+        if (d.status !== "pending_rmo_verification") return false;
+        if (isCentralRmo) {
+          if (campusFilter && campusFilter !== "all") {
+            return (
+              (d.campus_id || d.origin_campus_id) === campusFilter ||
+              (d.destination_campus_id || d.current_campus_id) === campusFilter
+            );
+          }
+          return true;
+        }
+        return (
+          (d.campus_id || d.origin_campus_id) === campusId &&
+          !isCrossCampusDoc(d)
+        );
+      }),
+    [campusFilter, campusId, documents, isCentralRmo]
   );
 
   const filteredDocs = useMemo(() => {
@@ -196,11 +216,12 @@ export default function RmoPendingVerificationPanel({
         <div>
           <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight text-chmsu-forest">
             <ShieldCheck className="h-6 w-6 text-chmsu-green" />
-            Pending Verification
+            Document Verification
           </h1>
           <p className="mt-0.5 text-sm text-slate-600">
-            Review, set SLA targets, and verify Faculty &amp; Staff document
-            submissions from CHMSU {campus?.name ?? "CHMSU"} before dispatch.
+            {isCentralRmo
+              ? "Review, set SLA targets, and verify all same-campus (Talisay) and cross-campus Faculty & Staff submissions across all 4 CHMSU campuses."
+              : `Review, set SLA targets, and verify same-campus Faculty & Staff document submissions from CHMSU ${campus?.name ?? "CHMSU"} before dispatch.`}
           </p>
         </div>
 
@@ -239,9 +260,9 @@ export default function RmoPendingVerificationPanel({
         </div>
       )}
 
-      {/* Search Bar */}
-      <div className="rounded-2xl border border-chmsu-border bg-white p-4">
-        <div className="relative">
+      {/* Search Bar + Optional Central RMO Campus Filter */}
+      <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-chmsu-border bg-white p-4">
+        <div className="relative min-w-[240px] flex-1">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
           <input
             type="search"
@@ -251,6 +272,21 @@ export default function RmoPendingVerificationPanel({
             className="w-full rounded-xl border border-chmsu-border bg-chmsu-canvas py-2 pl-9 pr-3 text-sm text-slate-900 outline-none focus:border-chmsu-green focus:bg-white"
           />
         </div>
+        {isCentralRmo && (
+          <select
+            aria-label="Filter pending verification by campus"
+            value={campusFilter}
+            onChange={(e) => setCampusFilter(e.target.value)}
+            className="rounded-lg border border-chmsu-border bg-white px-3 py-2 text-xs font-semibold text-slate-800 outline-none focus:border-chmsu-green"
+          >
+            <option value="all">All Campuses (4)</option>
+            {allCampuses.map((c) => (
+              <option key={c.id} value={c.id}>
+                CHMSU {c.name}
+              </option>
+            ))}
+          </select>
+        )}
       </div>
 
       {/* Split Workspace: Pending Queue List + Inspection Panel */}
@@ -310,6 +346,15 @@ export default function RmoPendingVerificationPanel({
                         className={`rounded-md border px-1.5 py-0.5 text-[10px] font-semibold ${priorityMeta.badgeClass}`}
                       >
                         {priorityMeta.label}
+                      </span>
+                      <span
+                        className={`rounded-md border px-1.5 py-0.5 text-[10px] font-bold ${
+                          isCrossCampusDoc(doc)
+                            ? "border-indigo-300 bg-indigo-50 text-indigo-800"
+                            : "border-emerald-200 bg-emerald-50 text-emerald-800"
+                        }`}
+                      >
+                        {isCrossCampusDoc(doc) ? "Cross-Campus" : "Same-Campus"}
                       </span>
                     </div>
                     <p className="mt-1 truncate text-sm font-bold text-slate-900">

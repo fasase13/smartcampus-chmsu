@@ -1,130 +1,126 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
-  CheckCircle2,
   AlertCircle,
-  Calendar,
+  Archive,
+  ArrowLeft,
+  Building2,
+  CheckCircle2,
   Clock,
-  Pin,
-  PinOff,
-  Pencil,
-  Trash2,
-  Eye,
-  EyeOff,
-  Plus,
-  Save,
-  Search,
+  FileText,
+  FolderOpen,
+  Globe,
+  LayoutDashboard,
   Loader2,
   MapPin,
-  Globe,
-  Building2,
-  Radio,
-  X,
-  FilePlus2,
-  FolderOpen,
-  Newspaper,
   Megaphone,
-  User,
+  Plus,
+  Radio,
+  Save,
   UserCheck,
+  X,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { useSupabaseRealtime } from "@/hooks/useSupabaseRealtime";
+import {
+  AVAILABILITY_STATUSES,
+  DOCUMENT_STATUS_META,
+  ROLE_LABELS,
+  getAvailabilityMeta,
+} from "@/lib/constants";
 import PrivacyTermsGate from "@/components/PrivacyTermsGate";
-import UserProfileView from "@/components/UserProfileView";
 import PortalSidebar, {
   SidebarToggleButton,
   usePortalSidebarState,
 } from "@/components/PortalSidebar";
 import DocumentRegisterPanel from "@/components/DocumentRegisterPanel";
 import MyDocumentsClient from "@/components/MyDocumentsClient";
+import AnnouncementsAvailabilityPanel from "@/components/AnnouncementsAvailabilityPanel";
+import PersonalRecordsPanel from "@/components/PersonalRecordsPanel";
 import LiveNotificationBell from "@/components/LiveNotificationBell";
 import HeaderAccountMenu from "@/components/HeaderAccountMenu";
-import {
-  deleteAnnouncementAttachment,
-  uploadAnnouncementAttachment,
-} from "@/lib/announcementAttachments";
-import AnnouncementAttachmentPicker from "@/components/AnnouncementAttachmentPicker";
-import AnnouncementAttachment from "@/components/AnnouncementAttachment";
-import useUnreadAnnouncements from "@/hooks/useUnreadAnnouncements";
-import {
-  ANNOUNCEMENT_CATEGORIES,
-  ANNOUNCEMENT_PRIORITIES,
-  AVAILABILITY_STATUSES,
-  CROSS_CAMPUS_ROLES,
-  ROLE_LABELS,
-  ROLES,
-  getAvailabilityMeta,
-  normalizeAnnouncementCategory,
-} from "@/lib/constants";
+import UserProfileView from "@/components/UserProfileView";
 
-const NEWS_CATEGORIES = [
-  { value: "all", label: "All" },
-  ...ANNOUNCEMENT_CATEGORIES,
-];
+function isProcessed(status) {
+  return (
+    status === "completed" || status === "processed" || status === "archived"
+  );
+}
 
-function formatDateTime(isoString) {
+function isUnverified(status) {
+  return (
+    status === "pending_rmo_verification" || status === "returned_by_rmo"
+  );
+}
+
+function formatDate(isoString) {
   if (!isoString) return "—";
   return new Intl.DateTimeFormat("en-PH", {
     month: "short",
     day: "numeric",
     year: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
   }).format(new Date(isoString));
 }
-
-function toLocalDateTimeInput(isoString) {
-  if (!isoString) return "";
-  const d = new Date(isoString);
-  const offsetMs = d.getTimezoneOffset() * 60000;
-  return new Date(d.getTime() - offsetMs).toISOString().slice(0, 16);
-}
-
-function toIsoOrNull(localValue) {
-  if (!localValue) return null;
-  return new Date(localValue).toISOString();
-}
-
-const EMPTY_FORM = {
-  title: "",
-  body: "",
-  category: "general",
-  priority: "normal",
-  event_start_at: "",
-  event_end_at: "",
-  expires_at: "",
-  is_public: true,
-  is_pinned: false,
-  university_wide: false,
-};
 
 export default function FacultyPortalClient({
   profile,
   campus,
-  initialTab = "manage",
-  initialAnnouncements,
+  initialTab = "dashboard",
+  initialOpenRegister = false,
+  initialAnnouncements = [],
   allCampuses = [],
-  staffDirectory = [],
   initialDocuments = [],
 }) {
   const router = useRouter();
-  const canPublishUniversityWide = CROSS_CAMPUS_ROLES.includes(profile.role);
-  const isTeaching = profile?.role === ROLES.FACULTY;
-  const roleLabel = ROLE_LABELS[profile?.role] ?? profile?.role ?? "Faculty";
+  const roleLabel = ROLE_LABELS[profile?.role] ?? "Faculty";
 
-  // Unified client-side tab state & sidebar collapse state
   const [activeTab, setActiveTab] = useState(initialTab);
+  const [showRegisterDoc, setShowRegisterDoc] = useState(
+    Boolean(initialOpenRegister)
+  );
   const [signingOut, setSigningOut] = useState(false);
+  const [documents, setDocuments] = useState(initialDocuments);
+  const [announcements, setAnnouncements] = useState(initialAnnouncements);
+
+  // Exclusive Faculty Live Availability state
+  const [availabilityStatus, setAvailabilityStatus] = useState(
+    profile.availability_status ?? "offline"
+  );
+  const [officeLocation, setOfficeLocation] = useState(
+    profile.office_location ?? ""
+  );
+  const [availabilityNote, setAvailabilityNote] = useState(
+    profile.availability_note ?? ""
+  );
+  const [showOnKiosk, setShowOnKiosk] = useState(
+    Boolean(profile.show_on_kiosk)
+  );
+  const [savingAvailability, setSavingAvailability] = useState(false);
+  const [availFeedback, setAvailFeedback] = useState(null);
+
   const { collapsed, mobileOpen, toggleSidebar, closeMobile } =
     usePortalSidebarState();
 
   function handleSelectTab(nextTab) {
     setActiveTab(nextTab);
+    if (nextTab !== "documents") {
+      setShowRegisterDoc(false);
+    }
     if (typeof window !== "undefined") {
       const url = new URL(window.location.href);
       url.searchParams.set("tab", nextTab);
+      window.history.replaceState(null, "", url.toString());
+    }
+  }
+
+  function handleOpenRegisterDocument() {
+    setActiveTab("documents");
+    setShowRegisterDoc(true);
+    if (typeof window !== "undefined") {
+      const url = new URL(window.location.href);
+      url.searchParams.set("tab", "send");
       window.history.replaceState(null, "", url.toString());
     }
   }
@@ -136,7 +132,7 @@ export default function FacultyPortalClient({
       try {
         await supabase.rpc("log_auth_activity", {
           p_event: "sign_out",
-          p_portal: profile?.role || "faculty",
+          p_portal: "faculty",
         });
       } catch {
         // Best-effort auth activity logging
@@ -149,91 +145,64 @@ export default function FacultyPortalClient({
     }
   }
 
-  // Availability state
-  const [availabilityStatus, setAvailabilityStatus] = useState(
-    profile.availability_status ?? "offline"
-  );
-  const [officeLocation, setOfficeLocation] = useState(
-    profile.office_location ?? ""
-  );
-  const [availabilityNote, setAvailabilityNote] = useState(
-    profile.availability_note ?? ""
-  );
-  const [showOnKiosk, setShowOnKiosk] = useState(Boolean(profile.show_on_kiosk));
-  const [savingAvailability, setSavingAvailability] = useState(false);
+  const refreshDocuments = useCallback(async () => {
+    const supabase = createClient();
+    const { data } = await supabase
+      .from("documents")
+      .select(
+        "id, tracking_code, qr_token, campus_id, origin_campus_id, current_campus_id, destination_campus_id, is_cross_campus, title, description, document_type, priority, status, sender_name, sender_office, current_office, destination_office, current_holder_id, requested_recipient_id, created_by, file_path, file_name, file_mime_type, file_size_bytes, sla_hours, due_at, is_delayed, delayed_at, completed_at, rmo_remarks, created_at, updated_at, requested_recipient:requested_recipient_id(full_name), current_holder:current_holder_id(full_name), document_routes(campus_id, to_office, action, to_user_id, acted_by, created_at, to_user:to_user_id(full_name, role), actor:acted_by(full_name, role))"
+      )
+      .order("updated_at", { ascending: false })
+      .limit(150);
+    if (data) setDocuments(data);
+  }, []);
 
-  // Announcements state
-  const [announcements, setAnnouncements] = useState(initialAnnouncements);
-  const [mountedAt] = useState(() => Date.now());
-  const [newsQuery, setNewsQuery] = useState("");
-  const [newsCategory, setNewsCategory] = useState("all");
-  const [form, setForm] = useState(EMPTY_FORM);
-  const [editingId, setEditingId] = useState(null);
-  const [attachmentFile, setAttachmentFile] = useState(null);
-  const [existingAttachment, setExistingAttachment] = useState(null);
-  const [removedAttachmentPath, setRemovedAttachmentPath] = useState(null);
-  const [savingAnnouncement, setSavingAnnouncement] = useState(false);
-  const [busyRowId, setBusyRowId] = useState(null);
+  const refreshAnnouncements = useCallback(async () => {
+    const supabase = createClient();
+    const { data } = await supabase
+      .from("announcements")
+      .select(
+        "id, campus_id, author_id, title, body, category, priority, is_public, is_pinned, event_start_at, event_end_at, published_at, expires_at, is_active, created_at, attachment_url, attachment_path, attachment_name, attachment_type, attachment_size, author:author_id(full_name)"
+      )
+      .or(`campus_id.eq.${campus.id},campus_id.is.null`)
+      .order("is_pinned", { ascending: false })
+      .order("created_at", { ascending: false })
+      .limit(120);
+    if (data) setAnnouncements(data);
+  }, [campus.id]);
 
-  // Feedback banner
-  const [feedback, setFeedback] = useState(null);
-
-  function showFeedback(type, message) {
-    setFeedback({ type, message });
-  }
-
-  async function writeAuditLog(supabase, action, entityType, entityId, metadata = {}) {
-    await supabase.from("audit_logs").insert({
-      campus_id: campus.id,
-      actor_id: profile.id,
-      actor_role: profile.role,
-      action,
-      entity_type: entityType,
-      entity_id: entityId,
-      metadata,
-    });
-  }
-
-  const refreshAnnouncements = useCallback(
-    async (existingClient) => {
-      const supabase = existingClient ?? createClient();
-      const { data } = await supabase
-        .from("announcements")
-        .select(
-          "id, campus_id, author_id, title, body, category, priority, is_public, is_pinned, event_start_at, event_end_at, published_at, expires_at, is_active, created_at, attachment_url, attachment_path, attachment_name, attachment_type, attachment_size, author:author_id(full_name, department, office_location)"
-        )
-        .or(`campus_id.eq.${campus.id},campus_id.is.null`)
-        .order("is_pinned", { ascending: false })
-        .order("created_at", { ascending: false })
-        .limit(100);
-
-      if (data) setAnnouncements(data);
-    },
-    [campus.id]
-  );
-
-  // Live Realtime sync for campus announcements across tabs (debounced + focus re-sync)
   useSupabaseRealtime({
-    channelName: `faculty-announcements-${campus.slug}-${profile.id}`,
-    tables: ["announcements"],
-    onEvent: () => refreshAnnouncements(),
+    channelName: `faculty-portal-${campus.slug}-${profile.id}`,
+    tables: ["documents", "document_routes", "announcements"],
+    onEvent: (payload) => {
+      if (!payload || payload.eventType === "FOCUS_SYNC") {
+        refreshDocuments();
+        refreshAnnouncements();
+        return;
+      }
+      if (payload.table === "announcements") {
+        refreshAnnouncements();
+      } else {
+        refreshDocuments();
+      }
+    },
   });
 
-  // Update live availability immediately (teaching personnel only)
   async function updateAvailability(overrides = {}) {
-    if (!isTeaching) return;
     setSavingAvailability(true);
-    setFeedback(null);
+    setAvailFeedback(null);
 
     const nextStatus = overrides.availability_status ?? availabilityStatus;
-    const nextOffice =
+    const nextOffice = (
       overrides.office_location !== undefined
         ? overrides.office_location
-        : officeLocation;
-    const nextNote =
+        : officeLocation
+    ).trim();
+    const nextNote = (
       overrides.availability_note !== undefined
         ? overrides.availability_note
-        : availabilityNote;
+        : availabilityNote
+    ).trim();
     const nextKiosk =
       overrides.show_on_kiosk !== undefined
         ? overrides.show_on_kiosk
@@ -245,14 +214,15 @@ export default function FacultyPortalClient({
         .from("profiles")
         .update({
           availability_status: nextStatus,
-          office_location: nextOffice.trim() || null,
-          availability_note: nextNote.trim() || null,
+          office_location: nextOffice || null,
+          availability_note: nextNote || null,
           show_on_kiosk: nextKiosk,
+          availability_updated_at: new Date().toISOString(),
         })
         .eq("id", profile.id);
 
       if (error) {
-        showFeedback("error", error.message);
+        setAvailFeedback({ type: "error", message: error.message });
         return;
       }
 
@@ -261,383 +231,71 @@ export default function FacultyPortalClient({
       setAvailabilityNote(nextNote);
       setShowOnKiosk(nextKiosk);
 
-      await writeAuditLog(
-        supabase,
-        "profile.availability_updated",
-        "profile",
-        profile.id,
-        {
+      await supabase.from("audit_logs").insert({
+        campus_id: campus.id,
+        actor_id: profile.id,
+        actor_role: profile.role,
+        action: "profile.availability_updated",
+        entity_type: "profile",
+        entity_id: profile.id,
+        metadata: {
           availability_status: nextStatus,
-          office_location: nextOffice.trim() || null,
           show_on_kiosk: nextKiosk,
-        }
-      );
+        },
+      });
 
-      showFeedback(
-        "success",
-        `Availability updated to "${getAvailabilityMeta(nextStatus).label}"${nextKiosk ? " — synced live to the campus kiosk." : "."
-        }`
-      );
+      setAvailFeedback({
+        type: "success",
+        message: `Live availability updated to "${getAvailabilityMeta(nextStatus).label}" — synced to Student Instructors & Public Kiosk.`,
+      });
     } finally {
       setSavingAvailability(false);
     }
   }
 
-  // Create or Update announcement
-  async function handleAnnouncementSubmit(e) {
-    e.preventDefault();
-    setSavingAnnouncement(true);
-    setFeedback(null);
+  const stats = useMemo(() => {
+    const pending = documents.filter(
+      (d) => d.created_by === profile.id && isUnverified(d.status)
+    ).length;
+    const incoming = documents.filter(
+      (d) =>
+        !isProcessed(d.status) &&
+        !isUnverified(d.status) &&
+        ["registered", "in_transit", "action_required"].includes(d.status) &&
+        (d.current_holder_id === profile.id ||
+          (d.current_holder_id === null && d.current_campus_id === campus.id))
+    ).length;
+    const inProgress = documents.filter(
+      (d) =>
+        !isProcessed(d.status) &&
+        !isUnverified(d.status) &&
+        ["received", "in_review", "delayed"].includes(d.status) &&
+        d.current_holder_id === profile.id
+    ).length;
+    const sent = documents.filter((d) => d.created_by === profile.id).length;
+    const processed = documents.filter((d) => isProcessed(d.status)).length;
+    return { pending, incoming, inProgress, sent, processed };
+  }, [campus.id, documents, profile.id]);
 
-    try {
-      const supabase = createClient();
-      const targetCampusId =
-        canPublishUniversityWide && form.university_wide ? null : campus.id;
-
-      const payload = {
-        campus_id: targetCampusId,
-        title: form.title.trim(),
-        body: form.body.trim(),
-        category: form.category,
-        priority: form.priority,
-        event_start_at: toIsoOrNull(form.event_start_at),
-        event_end_at: toIsoOrNull(form.event_end_at),
-        expires_at: toIsoOrNull(form.expires_at),
-        is_public: Boolean(form.is_public),
-        is_pinned: Boolean(form.is_pinned),
-      };
-
-      let uploadedAttachment = null;
-      if (attachmentFile) {
-        uploadedAttachment = await uploadAnnouncementAttachment(
-          supabase,
-          profile.id,
-          attachmentFile
-        );
-        Object.assign(payload, uploadedAttachment);
-      } else if (editingId && !existingAttachment) {
-        Object.assign(payload, {
-          attachment_url: null,
-          attachment_path: null,
-          attachment_name: null,
-          attachment_type: null,
-          attachment_size: null,
-        });
-      }
-
-      if (editingId) {
-        const { data, error } = await supabase
-          .from("announcements")
-          .update(payload)
-          .eq("id", editingId)
-          .eq("author_id", profile.id)
-          .select("id, title, category, priority, is_public, is_pinned")
-          .single();
-
-        if (error) {
-          if (uploadedAttachment?.attachment_path) {
-            await deleteAnnouncementAttachment(
-              supabase,
-              uploadedAttachment.attachment_path
-            );
-          }
-          showFeedback("error", error.message);
-          return;
-        }
-
-        if (removedAttachmentPath) {
-          await deleteAnnouncementAttachment(supabase, removedAttachmentPath);
-        }
-
-        await writeAuditLog(
-          supabase,
-          "announcement.updated",
-          "announcement",
-          data.id,
-          {
-            title: data.title,
-            category: data.category,
-            priority: data.priority,
-            university_wide: targetCampusId === null,
-          }
-        );
-
-        await refreshAnnouncements(supabase);
-        setEditingId(null);
-        setForm(EMPTY_FORM);
-        setAttachmentFile(null);
-        setExistingAttachment(null);
-        setRemovedAttachmentPath(null);
-        showFeedback("success", "Announcement updated and synced.");
-      } else {
-        const { data, error } = await supabase
-          .from("announcements")
-          .insert({
-            ...payload,
-            author_id: profile.id,
-            is_active: true,
-          })
-          .select("id, title, category, priority, is_public, is_pinned")
-          .single();
-
-        if (error) {
-          if (uploadedAttachment?.attachment_path) {
-            await deleteAnnouncementAttachment(
-              supabase,
-              uploadedAttachment.attachment_path
-            );
-          }
-          showFeedback("error", error.message);
-          return;
-        }
-
-        await writeAuditLog(
-          supabase,
-          "announcement.created",
-          "announcement",
-          data.id,
-          {
-            title: data.title,
-            category: data.category,
-            priority: data.priority,
-            is_public: data.is_public,
-            university_wide: targetCampusId === null,
-          }
-        );
-
-        await refreshAnnouncements(supabase);
-        setForm(EMPTY_FORM);
-        setAttachmentFile(null);
-        setExistingAttachment(null);
-        setRemovedAttachmentPath(null);
-        showFeedback("success", "Announcement published successfully.");
-      }
-    } catch (err) {
-      showFeedback(
-        "error",
-        err?.message || "Failed to publish announcement."
-      );
-    } finally {
-      setSavingAnnouncement(false);
-    }
-  }
-
-  function startEditing(item) {
-    if (item.author_id !== profile.id) return;
-    setEditingId(item.id);
-    setForm({
-      title: item.title ?? "",
-      body: item.body ?? "",
-      category: normalizeAnnouncementCategory(item.category),
-      priority: item.priority ?? "normal",
-      event_start_at: toLocalDateTimeInput(item.event_start_at),
-      event_end_at: toLocalDateTimeInput(item.event_end_at),
-      expires_at: toLocalDateTimeInput(item.expires_at),
-      is_public: Boolean(item.is_public),
-      is_pinned: Boolean(item.is_pinned),
-      university_wide: item.campus_id === null,
-    });
-    setAttachmentFile(null);
-    setExistingAttachment(
-      item.attachment_url
-        ? {
-          attachment_url: item.attachment_url,
-          attachment_path: item.attachment_path,
-          attachment_name: item.attachment_name,
-          attachment_type: item.attachment_type,
-          attachment_size: item.attachment_size,
-        }
-        : null
-    );
-    setRemovedAttachmentPath(null);
-    handleSelectTab("manage");
-    window.scrollTo({ top: 0, behavior: "smooth" });
-  }
-
-  async function togglePin(item) {
-    if (item.author_id !== profile.id) return;
-    setBusyRowId(item.id);
-    setFeedback(null);
-    try {
-      const supabase = createClient();
-      const nextPinned = !item.is_pinned;
-      const { error } = await supabase
-        .from("announcements")
-        .update({ is_pinned: nextPinned })
-        .eq("id", item.id)
-        .eq("author_id", profile.id);
-
-      if (error) {
-        showFeedback("error", error.message);
-        return;
-      }
-
-      await writeAuditLog(
-        supabase,
-        nextPinned ? "announcement.pinned" : "announcement.unpinned",
-        "announcement",
-        item.id,
-        { title: item.title, is_pinned: nextPinned }
-      );
-
-      await refreshAnnouncements(supabase);
-      showFeedback(
-        "success",
-        nextPinned ? "Announcement pinned." : "Announcement unpinned."
-      );
-    } finally {
-      setBusyRowId(null);
-    }
-  }
-
-  async function toggleActive(item) {
-    if (item.author_id !== profile.id) return;
-    setBusyRowId(item.id);
-    setFeedback(null);
-    try {
-      const supabase = createClient();
-      const nextActive = !item.is_active;
-      const { error } = await supabase
-        .from("announcements")
-        .update({ is_active: nextActive })
-        .eq("id", item.id)
-        .eq("author_id", profile.id);
-
-      if (error) {
-        showFeedback("error", error.message);
-        return;
-      }
-
-      await writeAuditLog(
-        supabase,
-        nextActive ? "announcement.activated" : "announcement.deactivated",
-        "announcement",
-        item.id,
-        { title: item.title, is_active: nextActive }
-      );
-
-      await refreshAnnouncements(supabase);
-      showFeedback(
-        "success",
-        nextActive ? "Announcement reactivated." : "Announcement deactivated."
-      );
-    } finally {
-      setBusyRowId(null);
-    }
-  }
-
-  async function deleteAnnouncement(item) {
-    if (item.author_id !== profile.id) return;
-    const confirmed = window.confirm(
-      `Permanently delete "${item.title}"?`
-    );
-    if (!confirmed) return;
-
-    setBusyRowId(item.id);
-    setFeedback(null);
-    try {
-      const supabase = createClient();
-      const { error } = await supabase
-        .from("announcements")
-        .delete()
-        .eq("id", item.id)
-        .eq("author_id", profile.id);
-
-      if (error) {
-        showFeedback("error", error.message);
-        return;
-      }
-
-      if (item.attachment_path) {
-        await deleteAnnouncementAttachment(supabase, item.attachment_path);
-      }
-
-      await writeAuditLog(
-        supabase,
-        "announcement.deleted",
-        "announcement",
-        item.id,
-        { title: item.title, category: item.category }
-      );
-
-      if (editingId === item.id) {
-        setEditingId(null);
-        setForm(EMPTY_FORM);
-        setAttachmentFile(null);
-        setExistingAttachment(null);
-        setRemovedAttachmentPath(null);
-      }
-
-      await refreshAnnouncements(supabase);
-      showFeedback("success", "Announcement deleted.");
-    } finally {
-      setBusyRowId(null);
-    }
-  }
-
-  // Active announcements visible in the read-only Campus Announcements feed
-  const activeFeedAnnouncements = useMemo(() => {
-    return announcements.filter(
-      (a) =>
-        a.is_active &&
-        (!a.expires_at || new Date(a.expires_at).getTime() > mountedAt)
-    );
-  }, [announcements, mountedAt]);
-
-  const filteredFeedAnnouncements = useMemo(() => {
-    const q = newsQuery.trim().toLowerCase();
-    return activeFeedAnnouncements.filter((a) => {
-      const catMatch = newsCategory === "all" || a.category === newsCategory;
-      if (!catMatch) return false;
-      if (!q) return true;
-      return (
-        a.title?.toLowerCase().includes(q) ||
-        a.body?.toLowerCase().includes(q) ||
-        a.author?.full_name?.toLowerCase().includes(q) ||
-        a.author?.office_location?.toLowerCase().includes(q)
-      );
-    });
-  }, [activeFeedAnnouncements, newsQuery, newsCategory]);
-
-  // Own announcements ONLY (strictly scoped to currentUser.id)
-  const myAnnouncements = useMemo(
-    () => announcements.filter((a) => a.author_id === profile.id),
-    [announcements, profile.id]
+  const recentActiveDocs = useMemo(
+    () => documents.filter((d) => !isProcessed(d.status)).slice(0, 6),
+    [documents]
   );
 
-  // Track unseen announcements (excludes own posts, auto-clears when viewing tab)
-  const { unreadCount: unreadAnnouncementsCount } = useUnreadAnnouncements({
-    userId: profile.id,
-    announcements: activeFeedAnnouncements,
-    isViewingAnnouncements: activeTab === "announcements",
-  });
+  const latestAnnouncements = useMemo(
+    () => announcements.filter((a) => a.is_active).slice(0, 5),
+    [announcements]
+  );
 
   const currentStatusMeta = getAvailabilityMeta(availabilityStatus);
 
+  // Strictly 5 Faculty sidebar items in exact order
   const navItems = [
-    {
-      id: "send",
-      label: "Send / Register Document",
-      icon: FilePlus2,
-    },
-    {
-      id: "documents",
-      label: "My Documents",
-      icon: FolderOpen,
-    },
-    {
-      id: "announcements",
-      label: "Campus Announcements",
-      icon: Newspaper,
-      badge: unreadAnnouncementsCount,
-    },
-    {
-      id: "manage",
-      label: isTeaching
-        ? "Announcements & Availability"
-        : "Manage Announcements",
-      icon: Megaphone,
-    },
+    { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
+    { id: "documents", label: "My Documents", icon: FolderOpen },
+    { id: "announcements", label: "Announcements", icon: Megaphone },
+    { id: "availability", label: "Availability Status", icon: Radio },
+    { id: "records", label: "Records", icon: Archive },
   ];
 
   return (
@@ -662,24 +320,20 @@ export default function FacultyPortalClient({
         ariaLabel="Faculty Portal Navigation"
       />
 
-      {/* Main Content Wrapper */}
       <div
         className={`flex min-h-screen min-w-0 flex-1 flex-col transition-all duration-200 print:pl-0 ${collapsed ? "lg:pl-20" : "lg:pl-64"
           }`}
       >
-        {/* Sticky Top Header Bar */}
         <header className="no-print sticky top-0 z-20 flex items-center justify-between gap-3 border-b border-chmsu-border bg-white px-4 py-3 sm:px-6">
           <div className="flex min-w-0 items-center gap-3">
             <SidebarToggleButton onClick={toggleSidebar} />
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <span className="truncate text-sm font-bold text-chmsu-forest">
-                  CHMSU {campus.name}
-                </span>
-                <span className="hidden items-center rounded-md border border-chmsu-forest/15 bg-chmsu-forest/10 px-2.5 py-0.5 text-xs font-semibold text-chmsu-forest sm:inline-flex">
-                  {roleLabel}
-                </span>
-              </div>
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="truncate text-sm font-bold text-chmsu-forest">
+                CHMSU {campus.name}
+              </span>
+              <span className="hidden items-center rounded-md border border-chmsu-forest/15 bg-chmsu-forest/10 px-2.5 py-0.5 text-xs font-semibold text-chmsu-forest sm:inline-flex">
+                {roleLabel}
+              </span>
             </div>
           </div>
 
@@ -687,7 +341,8 @@ export default function FacultyPortalClient({
             <LiveNotificationBell
               userId={profile?.id}
               onNavigate={(item) => {
-                if (item.type === "announcement") handleSelectTab("announcements");
+                if (item.type === "announcement")
+                  handleSelectTab("announcements");
                 else handleSelectTab("documents");
               }}
             />
@@ -702,809 +357,441 @@ export default function FacultyPortalClient({
           </div>
         </header>
 
-        {/* Page Body */}
-        <main className="w-full flex-1 space-y-6 px-4 py-5 sm:px-6">
-          {/* Feedback Banner */}
-          {feedback && (
-            <div
-              role="status"
-              className={`flex items-center justify-between gap-3 rounded-xl border px-4 py-3 text-sm ${feedback.type === "error"
-                ? "border-red-200 bg-red-50 text-red-800"
-                : "border-emerald-200 bg-emerald-50 text-emerald-900"
-                }`}
-            >
-              <div className="flex items-center gap-2.5">
-                {feedback.type === "error" ? (
-                  <AlertCircle className="h-4 w-4 shrink-0 text-red-600" />
-                ) : (
-                  <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
-                )}
-                <span>{feedback.message}</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setFeedback(null)}
-                aria-label="Dismiss message"
-                className="rounded-md p-1 hover:bg-black/5"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-          )}
-
-          {/* TAB 0: SEND / REGISTER DOCUMENT */}
-          {activeTab === "send" && (
-            <DocumentRegisterPanel
-              profile={profile}
-              campus={campus}
-              allCampuses={allCampuses}
-              showPageHeader
-            />
-          )}
-
-          {/* TAB 1: MY DOCUMENTS */}
-          {activeTab === "documents" && (
-            <MyDocumentsClient
-              profile={profile}
-              campus={campus}
-              allCampuses={allCampuses}
-              initialDocuments={initialDocuments}
-            />
-          )}
-
-          {/* TAB 3: ANNOUNCEMENTS & AVAILABILITY (Availability + Publish Composer ONLY) */}
-          {activeTab === "manage" && (
-            <div className="space-y-6">
-              {/* Page Heading */}
+        <main className="w-full flex-1 px-4 py-5 sm:px-6">
+          {/* 1. DASHBOARD */}
+          {activeTab === "dashboard" && (
+            <div className="space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h1 className="text-2xl font-bold tracking-tight text-chmsu-forest">
-                    {isTeaching
-                      ? "Announcements & Availability"
-                      : "Manage Announcements"}
+                  <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight text-chmsu-forest">
+                    <LayoutDashboard className="h-6 w-6 text-chmsu-green" />
+                    Dashboard
                   </h1>
                   <p className="mt-0.5 text-sm text-slate-600">
-                    {isTeaching
-                      ? `Manage your real-time kiosk availability and publish campus notices for CHMSU ${campus.name}.`
-                      : `Publish campus notices, calendar events, or advisories for CHMSU ${campus.name}.`}
+                    Welcome back, {profile.full_name}. Manage your live
+                    availability, documents, and campus notices.
                   </p>
                 </div>
 
-                {isTeaching && (
+                <button
+                  type="button"
+                  onClick={handleOpenRegisterDocument}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#143D29] px-4 py-2.5 text-xs font-bold text-white transition hover:bg-[#0f2e1f]"
+                >
+                  <Plus className="h-4 w-4" />
+                  Register Document
+                </button>
+              </div>
+
+              {/* Current Live Availability Quick Card */}
+              <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-chmsu-border bg-white p-4">
+                <div className="flex flex-wrap items-center gap-3">
                   <span
-                    className={`inline-flex items-center gap-2 rounded-md border px-3.5 py-1.5 text-xs font-bold ${currentStatusMeta.badgeClass}`}
+                    className={`inline-flex items-center gap-2 rounded-md border px-3 py-1.5 text-xs font-bold ${currentStatusMeta.badgeClass}`}
                   >
                     <span
                       className={`h-2.5 w-2.5 rounded-full ${currentStatusMeta.dotClass}`}
                     />
-                    Status: {currentStatusMeta.label}
+                    Live Status: {currentStatusMeta.label}
                   </span>
-                )}
+                  <span className="text-xs text-slate-600">
+                    {officeLocation || "No room/office set"}
+                    {availabilityNote ? ` • ${availabilityNote}` : ""}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleSelectTab("availability")}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-chmsu-border bg-chmsu-canvas px-3.5 py-2 text-xs font-semibold text-chmsu-forest transition hover:border-chmsu-green"
+                >
+                  <Radio className="h-3.5 w-3.5 text-chmsu-green" />
+                  Update Availability Status
+                </button>
               </div>
 
-              {/* Side-by-Side Grid: Live Availability Card (Teaching Only) + Announcement Composer */}
-              <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
-                {/* 1. Live Availability Control Card */}
-                {isTeaching && (
-                  <section className="rounded-2xl border border-chmsu-border bg-white p-5 xl:col-span-5">
-                    <div className="flex items-start justify-between gap-3">
-                      <div>
-                        <h2 className="flex items-center gap-2 text-lg font-bold text-chmsu-forest">
-                          <Radio className="h-5 w-5 text-chmsu-green" />
-                          Live Availability Control
-                        </h2>
-                        <p className="mt-0.5 text-xs text-slate-500">
-                          One-click status updates sync immediately to the campus kiosk.
-                        </p>
-                      </div>
-                    </div>
+              {/* 5 Summary Cards */}
+              <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 xl:grid-cols-5">
+                {[
+                  {
+                    label: "Pending Verification",
+                    value: stats.pending,
+                    action: () => handleSelectTab("documents"),
+                    accent: "text-amber-700",
+                  },
+                  {
+                    label: "Incoming / Assigned",
+                    value: stats.incoming,
+                    action: () => handleSelectTab("documents"),
+                    accent: "text-chmsu-navy",
+                  },
+                  {
+                    label: "In Progress",
+                    value: stats.inProgress,
+                    action: () => handleSelectTab("documents"),
+                    accent: "text-sky-700",
+                  },
+                  {
+                    label: "Sent by Me",
+                    value: stats.sent,
+                    action: () => handleSelectTab("documents"),
+                    accent: "text-chmsu-forest",
+                  },
+                  {
+                    label: "Processed Records",
+                    value: stats.processed,
+                    action: () => handleSelectTab("records"),
+                    accent: "text-emerald-700",
+                  },
+                ].map((card) => (
+                  <button
+                    key={card.label}
+                    type="button"
+                    onClick={card.action}
+                    className="cursor-pointer rounded-2xl border border-chmsu-border bg-white p-4 text-left transition hover:border-chmsu-green"
+                  >
+                    <p className="text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                      {card.label}
+                    </p>
+                    <p
+                      className={`mt-1.5 text-2xl font-extrabold tabular-nums ${card.accent}`}
+                    >
+                      {card.value}
+                    </p>
+                  </button>
+                ))}
+              </div>
 
-                    {/* One-Click Status Buttons */}
-                    <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-2">
-                      {AVAILABILITY_STATUSES.map((st) => {
-                        const isSelected = availabilityStatus === st.value;
+              {/* Recent Active Documents + Latest Announcements */}
+              <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
+                <section className="overflow-hidden rounded-2xl border border-chmsu-border bg-white xl:col-span-7">
+                  <div className="flex items-center justify-between border-b border-chmsu-border bg-chmsu-canvas px-4 py-3">
+                    <h2 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-slate-700">
+                      <FileText className="h-4 w-4 text-chmsu-green" />
+                      Recent Active Documents
+                    </h2>
+                    <button
+                      type="button"
+                      onClick={() => handleSelectTab("documents")}
+                      className="cursor-pointer text-xs font-semibold text-chmsu-green hover:underline"
+                    >
+                      View All &rarr;
+                    </button>
+                  </div>
+                  {recentActiveDocs.length === 0 ? (
+                    <div className="p-8 text-center text-sm text-slate-500">
+                      No active documents right now.
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-chmsu-border">
+                      {recentActiveDocs.map((doc) => {
+                        const meta = DOCUMENT_STATUS_META[doc.status] ?? {
+                          label: doc.status,
+                          badgeClass:
+                            "bg-slate-100 text-slate-700 border-slate-200",
+                        };
                         return (
-                          <button
-                            key={st.value}
-                            type="button"
-                            disabled={savingAvailability}
-                            onClick={() =>
-                              updateAvailability({ availability_status: st.value })
-                            }
-                            className={`flex min-h-11 items-center gap-2 rounded-xl border px-3 py-2 text-sm font-semibold transition ${isSelected
-                              ? "border-chmsu-forest bg-chmsu-forest text-white shadow-xs"
-                              : "border-chmsu-border bg-chmsu-canvas text-slate-700 hover:border-chmsu-green hover:bg-white"
-                              }`}
+                          <div
+                            key={doc.id}
+                            className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs"
                           >
+                            <div className="min-w-0">
+                              <p className="font-mono font-bold text-chmsu-green">
+                                {doc.tracking_code}
+                              </p>
+                              <p className="truncate font-semibold text-slate-900">
+                                {doc.title}
+                              </p>
+                              <p className="text-[11px] text-slate-500">
+                                {doc.destination_office || doc.current_office}
+                              </p>
+                            </div>
                             <span
-                              className={`h-2.5 w-2.5 shrink-0 rounded-full ${isSelected ? "bg-chmsu-gold" : st.dotClass
-                                }`}
-                            />
-                            <span>{st.label}</span>
-                          </button>
+                              className={`rounded-md border px-2 py-0.5 text-[10px] font-bold ${meta.badgeClass}`}
+                            >
+                              {meta.label}
+                            </span>
+                          </div>
                         );
                       })}
                     </div>
-
-                    {/* Office Location & Availability Note */}
-                    <div className="mt-5 space-y-3.5 border-t border-chmsu-border pt-4">
-                      <div>
-                        <label
-                          htmlFor="office_location"
-                          className="block text-xs font-semibold uppercase tracking-wide text-slate-600"
-                        >
-                          Office / Room Location
-                        </label>
-                        <div className="relative mt-1">
-                          <MapPin className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                          <input
-                            id="office_location"
-                            type="text"
-                            value={officeLocation}
-                            onChange={(e) => setOfficeLocation(e.target.value)}
-                            placeholder="e.g., CCS Faculty Room 204"
-                            className="w-full rounded-xl border border-chmsu-border bg-white py-2 pl-9 pr-3 text-sm text-slate-900 outline-none focus:border-chmsu-green focus:ring-2 focus:ring-chmsu-green/20"
-                          />
-                        </div>
-                      </div>
-
-                      <div>
-                        <label
-                          htmlFor="availability_note"
-                          className="block text-xs font-semibold uppercase tracking-wide text-slate-600"
-                        >
-                          Public Availability Note (Max 200 chars)
-                        </label>
-                        <input
-                          id="availability_note"
-                          type="text"
-                          maxLength={200}
-                          value={availabilityNote}
-                          onChange={(e) => setAvailabilityNote(e.target.value)}
-                          placeholder="e.g., Consultation hours 1:00 PM – 4:00 PM"
-                          className="mt-1 w-full rounded-xl border border-chmsu-border bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-chmsu-green focus:ring-2 focus:ring-chmsu-green/20"
-                        />
-                      </div>
-
-                      {/* Show on Kiosk Toggle */}
-                      <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-chmsu-border bg-chmsu-canvas px-3.5 py-2.5">
-                        <div>
-                          <p className="text-sm font-semibold text-slate-800">
-                            Show on Public Kiosk
-                          </p>
-                          <p className="text-xs text-slate-500">
-                            Displays only your name, office, and live status (no email/PII).
-                          </p>
-                        </div>
-                        <input
-                          type="checkbox"
-                          checked={showOnKiosk}
-                          disabled={savingAvailability}
-                          onChange={(e) =>
-                            updateAvailability({ show_on_kiosk: e.target.checked })
-                          }
-                          className="h-5 w-5 rounded border-slate-300 accent-chmsu-green"
-                        />
-                      </label>
-
-                      <button
-                        type="button"
-                        disabled={savingAvailability}
-                        onClick={() => updateAvailability()}
-                        className="inline-flex min-h-10 w-full items-center justify-center gap-2 rounded-xl bg-chmsu-navy px-4 py-2 text-sm font-semibold text-white transition hover:bg-chmsu-forest disabled:opacity-60"
-                      >
-                        {savingAvailability ? (
-                          <Loader2 className="h-4 w-4 animate-spin" />
-                        ) : (
-                          <Save className="h-4 w-4" />
-                        )}
-                        Save Office &amp; Note
-                      </button>
-                    </div>
-                  </section>
-                )}
-
-                {/* 2. Announcement Composer */}
-                <section
-                  className={`rounded-2xl border border-chmsu-border bg-white p-5 ${isTeaching ? "xl:col-span-7" : "xl:col-span-12"
-                    }`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <div>
-                      <h2 className="flex items-center gap-2 text-lg font-bold text-chmsu-forest">
-                        <Plus className="h-5 w-5 text-chmsu-green" />
-                        {editingId ? "Edit Announcement" : "Announcement Composer"}
-                      </h2>
-                      <p className="mt-0.5 text-xs text-slate-500">
-                        Publish notices, calendar events, or advisories for CHMSU{" "}
-                        {campus.name}.
-                      </p>
-                    </div>
-                    {editingId && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditingId(null);
-                          setForm(EMPTY_FORM);
-                          setAttachmentFile(null);
-                          setExistingAttachment(null);
-                          setRemovedAttachmentPath(null);
-                        }}
-                        className="rounded-lg border border-chmsu-border px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50"
-                      >
-                        Cancel Edit
-                      </button>
-                    )}
-                  </div>
-
-                  <form onSubmit={handleAnnouncementSubmit} className="mt-4 space-y-4">
-                    <div>
-                      <label
-                        htmlFor="ann_title"
-                        className="block text-xs font-semibold uppercase tracking-wide text-slate-600"
-                      >
-                        Title *
-                      </label>
-                      <input
-                        id="ann_title"
-                        type="text"
-                        required
-                        minLength={3}
-                        value={form.title}
-                        onChange={(e) => setForm({ ...form, title: e.target.value })}
-                        placeholder="e.g., Midterm Examination Schedule — 1st Semester"
-                        className="mt-1 w-full rounded-xl border border-chmsu-border bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-chmsu-green focus:ring-2 focus:ring-chmsu-green/20"
-                      />
-                    </div>
-
-                    <div>
-                      <label
-                        htmlFor="ann_body"
-                        className="block text-xs font-semibold uppercase tracking-wide text-slate-600"
-                      >
-                        Message Body *
-                      </label>
-                      <textarea
-                        id="ann_body"
-                        required
-                        minLength={3}
-                        rows={4}
-                        value={form.body}
-                        onChange={(e) => setForm({ ...form, body: e.target.value })}
-                        placeholder="Write clear, concise details for students and visitors..."
-                        className="mt-1 w-full rounded-xl border border-chmsu-border bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-chmsu-green focus:ring-2 focus:ring-chmsu-green/20"
-                      />
-                    </div>
-
-                    <AnnouncementAttachmentPicker
-                      inputId="faculty_ann_attachment"
-                      file={attachmentFile}
-                      existingAttachment={existingAttachment}
-                      disabled={savingAnnouncement}
-                      onFileSelect={(picked) => {
-                        if (existingAttachment?.attachment_path) {
-                          setRemovedAttachmentPath(
-                            existingAttachment.attachment_path
-                          );
-                        }
-                        setAttachmentFile(picked);
-                      }}
-                      onClear={() => {
-                        if (existingAttachment?.attachment_path) {
-                          setRemovedAttachmentPath(
-                            existingAttachment.attachment_path
-                          );
-                        }
-                        setAttachmentFile(null);
-                        setExistingAttachment(null);
-                      }}
-                    />
-
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                      <div>
-                        <label
-                          htmlFor="ann_category"
-                          className="block text-xs font-semibold uppercase tracking-wide text-slate-600"
-                        >
-                          Category
-                        </label>
-                        <select
-                          id="ann_category"
-                          value={form.category}
-                          onChange={(e) =>
-                            setForm({ ...form, category: e.target.value })
-                          }
-                          className="mt-1 w-full rounded-xl border border-chmsu-border bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-chmsu-green"
-                        >
-                          {ANNOUNCEMENT_CATEGORIES.map((c) => (
-                            <option key={c.value} value={c.value}>
-                              {c.label}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-
-                      <div>
-                        <label
-                          htmlFor="ann_priority"
-                          className="block text-xs font-semibold uppercase tracking-wide text-slate-600"
-                        >
-                          Priority
-                        </label>
-                        <select
-                          id="ann_priority"
-                          value={form.priority}
-                          onChange={(e) =>
-                            setForm({ ...form, priority: e.target.value })
-                          }
-                          className="mt-1 w-full rounded-xl border border-chmsu-border bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-chmsu-green"
-                        >
-                          {ANNOUNCEMENT_PRIORITIES.map((p) => (
-                            <option key={p.value} value={p.value}>
-                              {p.label}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                      <div>
-                        <label
-                          htmlFor="event_start"
-                          className="block text-xs font-semibold uppercase tracking-wide text-slate-600"
-                        >
-                          Event Start
-                        </label>
-                        <input
-                          id="event_start"
-                          type="datetime-local"
-                          value={form.event_start_at}
-                          onChange={(e) =>
-                            setForm({ ...form, event_start_at: e.target.value })
-                          }
-                          className="mt-1 w-full rounded-xl border border-chmsu-border bg-white px-2.5 py-2 text-xs text-slate-900 outline-none focus:border-chmsu-green"
-                        />
-                      </div>
-
-                      <div>
-                        <label
-                          htmlFor="event_end"
-                          className="block text-xs font-semibold uppercase tracking-wide text-slate-600"
-                        >
-                          Event End
-                        </label>
-                        <input
-                          id="event_end"
-                          type="datetime-local"
-                          value={form.event_end_at}
-                          onChange={(e) =>
-                            setForm({ ...form, event_end_at: e.target.value })
-                          }
-                          className="mt-1 w-full rounded-xl border border-chmsu-border bg-white px-2.5 py-2 text-xs text-slate-900 outline-none focus:border-chmsu-green"
-                        />
-                      </div>
-
-                      <div>
-                        <label
-                          htmlFor="expires_at"
-                          className="block text-xs font-semibold uppercase tracking-wide text-slate-600"
-                        >
-                          Expires At
-                        </label>
-                        <input
-                          id="expires_at"
-                          type="datetime-local"
-                          value={form.expires_at}
-                          onChange={(e) =>
-                            setForm({ ...form, expires_at: e.target.value })
-                          }
-                          className="mt-1 w-full rounded-xl border border-chmsu-border bg-white px-2.5 py-2 text-xs text-slate-900 outline-none focus:border-chmsu-green"
-                        />
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap gap-4 pt-1">
-                      <label className="inline-flex cursor-pointer items-center gap-2 text-sm font-medium text-slate-700">
-                        <input
-                          type="checkbox"
-                          checked={form.is_public}
-                          onChange={(e) =>
-                            setForm({ ...form, is_public: e.target.checked })
-                          }
-                          className="h-4 w-4 rounded accent-chmsu-green"
-                        />
-                        Public (Show on Kiosk)
-                      </label>
-
-                      <label className="inline-flex cursor-pointer items-center gap-2 text-sm font-medium text-slate-700">
-                        <input
-                          type="checkbox"
-                          checked={form.is_pinned}
-                          onChange={(e) =>
-                            setForm({ ...form, is_pinned: e.target.checked })
-                          }
-                          className="h-4 w-4 rounded accent-chmsu-green"
-                        />
-                        Pin Notice
-                      </label>
-
-                      {canPublishUniversityWide && (
-                        <label className="inline-flex cursor-pointer items-center gap-2 text-sm font-semibold text-chmsu-navy">
-                          <input
-                            type="checkbox"
-                            checked={form.university_wide}
-                            onChange={(e) =>
-                              setForm({ ...form, university_wide: e.target.checked })
-                            }
-                            className="h-4 w-4 rounded accent-chmsu-navy"
-                          />
-                          University-Wide (All 4 Campuses)
-                        </label>
-                      )}
-                    </div>
-
-                    <div className="flex justify-end pt-2">
-                      <button
-                        type="submit"
-                        disabled={savingAnnouncement}
-                        className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-chmsu-forest px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-chmsu-green disabled:opacity-60"
-                      >
-                        {savingAnnouncement ? (
-                          <Loader2 className="h-4 w-4 animate-spin" />
-                        ) : (
-                          <Save className="h-4 w-4" />
-                        )}
-                        {editingId ? "Update Announcement" : "Publish Announcement"}
-                      </button>
-                    </div>
-                  </form>
+                  )}
                 </section>
-              </div>
 
-              {/* My Published Announcements (Own Posts ONLY) */}
-              <section className="overflow-hidden rounded-2xl border border-chmsu-border bg-white">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-chmsu-border px-5 py-4">
-                  <div>
-                    <h2 className="text-lg font-bold text-chmsu-forest">
-                      My Published Announcements
+                <section className="overflow-hidden rounded-2xl border border-chmsu-border bg-white xl:col-span-5">
+                  <div className="flex items-center justify-between border-b border-chmsu-border bg-chmsu-canvas px-4 py-3">
+                    <h2 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-slate-700">
+                      <Megaphone className="h-4 w-4 text-chmsu-green" />
+                      Latest Announcements
                     </h2>
-                    <p className="text-xs text-slate-500">
-                      View, edit, pin, toggle visibility, or delete
-                      announcements you have published.
-                    </p>
+                    <button
+                      type="button"
+                      onClick={() => handleSelectTab("announcements")}
+                      className="cursor-pointer text-xs font-semibold text-chmsu-green hover:underline"
+                    >
+                      View All &rarr;
+                    </button>
                   </div>
-                  <span className="rounded-md bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-700 tabular-nums">
-                    {myAnnouncements.length} published
-                  </span>
-                </div>
-
-                {myAnnouncements.length === 0 ? (
-                  <div className="p-8 text-center text-sm text-slate-500">
-                    You have not published any announcements yet. Use the
-                    composer above to create your first notice.
-                  </div>
-                ) : (
-                  <div className="overflow-x-auto">
-                    <table className="w-full min-w-[720px] border-collapse text-left text-sm">
-                      <thead>
-                        <tr className="border-b border-chmsu-border bg-chmsu-canvas text-xs font-semibold uppercase tracking-wide text-slate-600">
-                          <th className="px-5 py-3">Announcement</th>
-                          <th className="px-4 py-3">Scope</th>
-                          <th className="px-4 py-3">Category / Priority</th>
-                          <th className="px-4 py-3">Status</th>
-                          <th className="px-5 py-3 text-left">Actions</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-chmsu-border">
-                        {myAnnouncements.map((item) => {
-                          const priorityMeta =
-                            ANNOUNCEMENT_PRIORITIES.find(
-                              (p) => p.value === item.priority
-                            ) ?? ANNOUNCEMENT_PRIORITIES[0];
-                          const isBusy = busyRowId === item.id;
-
-                          return (
-                            <tr
-                              key={item.id}
-                              className={`transition hover:bg-slate-50/70 ${!item.is_active ? "opacity-60" : ""
+                  {latestAnnouncements.length === 0 ? (
+                    <div className="p-8 text-center text-sm text-slate-500">
+                      No active announcements right now.
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-chmsu-border">
+                      {latestAnnouncements.map((item) => (
+                        <div key={item.id} className="px-4 py-3 text-xs">
+                          <div className="flex items-center justify-between gap-2">
+                            <span
+                              className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-bold ${item.campus_id
+                                ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                                : "border-indigo-200 bg-indigo-50 text-indigo-800"
                                 }`}
                             >
-                              <td className="px-5 py-3.5 align-top">
-                                <div className="flex items-center gap-2">
-                                  {item.is_pinned && (
-                                    <Pin className="h-3.5 w-3.5 shrink-0 text-chmsu-flame" />
-                                  )}
-                                  <p className="font-semibold text-slate-900">
-                                    {item.title}
-                                  </p>
-                                </div>
-                                <p className="mt-1 whitespace-pre-line text-xs leading-relaxed text-slate-600">
-                                  {item.body}
-                                </p>
-                                <AnnouncementAttachment
-                                  url={item.attachment_url}
-                                  name={item.attachment_name}
-                                  type={item.attachment_type}
-                                  size={item.attachment_size}
-                                  compact
-                                />
-                              </td>
+                              {item.campus_id ? (
+                                <Building2 className="h-3 w-3" />
+                              ) : (
+                                <Globe className="h-3 w-3" />
+                              )}
+                              {item.campus_id
+                                ? `CHMSU ${campus.name}`
+                                : "University-Wide"}
+                            </span>
+                            <span className="flex items-center gap-1 text-[11px] text-slate-400 tabular-nums">
+                              <Clock className="h-3 w-3" />
+                              {formatDate(item.published_at || item.created_at)}
+                            </span>
+                          </div>
+                          <p className="mt-1 font-bold text-chmsu-forest">
+                            {item.title}
+                          </p>
+                          <p className="mt-0.5 line-clamp-2 text-slate-600">
+                            {item.body}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </section>
+              </div>
+            </div>
+          )}
 
-                              <td className="px-4 py-3.5 align-top">
-                                {item.campus_id === null ? (
-                                  <span className="inline-flex items-center gap-1 rounded-md bg-chmsu-navy/10 px-2.5 py-0.5 text-xs font-semibold text-chmsu-navy">
-                                    <Globe className="h-3 w-3" />
-                                    University-Wide
-                                  </span>
-                                ) : (
-                                  <span className="inline-flex items-center gap-1 rounded-md bg-chmsu-green/10 px-2.5 py-0.5 text-xs font-semibold text-chmsu-forest">
-                                    <Building2 className="h-3 w-3" />
-                                    {campus.name}
-                                  </span>
-                                )}
-                              </td>
+          {/* 2. MY DOCUMENTS (integrated + Register Document, active custody tabs only) */}
+          {activeTab === "documents" &&
+            (showRegisterDoc ? (
+              <div className="space-y-4">
+                <button
+                  type="button"
+                  onClick={() => setShowRegisterDoc(false)}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-chmsu-border bg-white px-3.5 py-2 text-xs font-semibold text-chmsu-forest transition hover:border-chmsu-green hover:bg-chmsu-canvas"
+                >
+                  <ArrowLeft className="h-4 w-4" />
+                  Back to My Documents
+                </button>
+                <DocumentRegisterPanel
+                  profile={profile}
+                  campus={campus}
+                  allCampuses={allCampuses}
+                  onDocumentRegistered={refreshDocuments}
+                  showPageHeader
+                />
+              </div>
+            ) : (
+              <MyDocumentsClient
+                key="faculty-my-documents"
+                profile={profile}
+                campus={campus}
+                allCampuses={allCampuses}
+                initialDocuments={documents}
+                initialBucket="incoming"
+                hideProcessedTab
+                onDocumentsChanged={setDocuments}
+                headerAction={
+                  <button
+                    type="button"
+                    onClick={() => setShowRegisterDoc(true)}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#143D29] px-4 py-2.5 text-xs font-bold text-white transition hover:bg-[#0f2e1f]"
+                  >
+                    <Plus className="h-4 w-4" />
+                    Register Document
+                  </button>
+                }
+              />
+            ))}
 
-                              <td className="px-4 py-3.5 align-top">
-                                <div className="flex flex-wrap gap-1.5">
-                                  <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-semibold capitalize text-slate-700">
-                                    {item.category}
-                                  </span>
-                                  <span
-                                    className={`rounded-md border px-2 py-0.5 text-xs font-semibold capitalize ${priorityMeta.badgeClass}`}
-                                  >
-                                    {item.priority}
-                                  </span>
-                                </div>
-                              </td>
+          {/* 3. ANNOUNCEMENTS (All University-Wide + Campus + My Published) */}
+          {activeTab === "announcements" && (
+            <AnnouncementsAvailabilityPanel
+              profile={profile}
+              campus={campus}
+              allCampuses={allCampuses}
+              showAllAnnouncementsTab
+              hideAvailabilityControl
+              initialAnnouncements={announcements}
+            />
+          )}
 
-                              <td className="px-4 py-3.5 align-top">
-                                <div className="flex flex-wrap gap-1.5">
-                                  <span
-                                    className={`rounded-md px-2.5 py-0.5 text-xs font-semibold ${item.is_active
-                                      ? "bg-emerald-100 text-emerald-800"
-                                      : "bg-slate-200 text-slate-600"
-                                      }`}
-                                  >
-                                    {item.is_active ? "Active" : "Inactive"}
-                                  </span>
-                                  <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600">
-                                    {item.is_public ? "Public" : "Internal"}
-                                  </span>
-                                </div>
-                              </td>
+          {/* 4. AVAILABILITY STATUS (Exclusive Faculty Live Availability Control) */}
+          {activeTab === "availability" && (
+            <div className="space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight text-chmsu-forest">
+                    <Radio className="h-6 w-6 text-chmsu-green" />
+                    Availability Status
+                  </h1>
+                  <p className="mt-0.5 text-sm text-slate-600">
+                    Update your real-time faculty availability, office location,
+                    and consultation note. Changes sync live to Student
+                    Instructors and the Public Kiosk.
+                  </p>
+                </div>
 
-                              <td className="px-5 py-3.5 text-left align-top">
-                                <div className="inline-flex items-center justify-start gap-1">
-                                  <button
-                                    type="button"
-                                    disabled={isBusy}
-                                    onClick={() => startEditing(item)}
-                                    title="Edit announcement"
-                                    className="rounded-lg border border-chmsu-border p-1.5 text-slate-600 hover:border-chmsu-green hover:text-chmsu-forest disabled:opacity-50"
-                                  >
-                                    <Pencil className="h-4 w-4" />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    disabled={isBusy}
-                                    onClick={() => togglePin(item)}
-                                    title={item.is_pinned ? "Unpin" : "Pin"}
-                                    className="rounded-lg border border-chmsu-border p-1.5 text-slate-600 hover:border-chmsu-gold hover:text-chmsu-flame disabled:opacity-50"
-                                  >
-                                    {item.is_pinned ? (
-                                      <PinOff className="h-4 w-4" />
-                                    ) : (
-                                      <Pin className="h-4 w-4" />
-                                    )}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    disabled={isBusy}
-                                    onClick={() => toggleActive(item)}
-                                    title={
-                                      item.is_active
-                                        ? "Deactivate"
-                                        : "Reactivate"
-                                    }
-                                    className="rounded-lg border border-chmsu-border p-1.5 text-slate-600 hover:border-chmsu-navy hover:text-chmsu-navy disabled:opacity-50"
-                                  >
-                                    {item.is_active ? (
-                                      <EyeOff className="h-4 w-4" />
-                                    ) : (
-                                      <Eye className="h-4 w-4" />
-                                    )}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    disabled={isBusy}
-                                    onClick={() => deleteAnnouncement(item)}
-                                    title="Delete announcement"
-                                    className="rounded-lg border border-chmsu-border p-1.5 text-slate-600 hover:border-red-300 hover:bg-red-50 hover:text-red-700 disabled:opacity-50"
-                                  >
-                                    <Trash2 className="h-4 w-4" />
-                                  </button>
-                                </div>
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
+                <span
+                  className={`inline-flex items-center gap-2 rounded-md border px-3.5 py-1.5 text-xs font-bold ${currentStatusMeta.badgeClass}`}
+                >
+                  <span
+                    className={`h-2.5 w-2.5 rounded-full ${currentStatusMeta.dotClass}`}
+                  />
+                  Current: {currentStatusMeta.label}
+                </span>
+              </div>
+
+              {availFeedback && (
+                <div
+                  role="status"
+                  className={`flex items-center justify-between gap-3 rounded-xl border px-4 py-3 text-sm ${availFeedback.type === "error"
+                    ? "border-red-200 bg-red-50 text-red-800"
+                    : "border-emerald-200 bg-emerald-50 text-emerald-900"
+                    }`}
+                >
+                  <div className="flex items-center gap-2.5">
+                    {availFeedback.type === "error" ? (
+                      <AlertCircle className="h-4 w-4 shrink-0 text-red-600" />
+                    ) : (
+                      <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+                    )}
+                    <span>{availFeedback.message}</span>
                   </div>
-                )}
+                  <button
+                    type="button"
+                    onClick={() => setAvailFeedback(null)}
+                    aria-label="Dismiss"
+                    className="rounded-md p-1 hover:bg-black/5"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+              )}
+
+              <section className="max-w-2xl rounded-2xl border border-chmsu-border bg-white p-6">
+                <p className="text-xs font-bold uppercase tracking-wide text-slate-500">
+                  One-Click Status Selection
+                </p>
+                <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+                  {AVAILABILITY_STATUSES.map((opt) => {
+                    const selected = availabilityStatus === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        disabled={savingAvailability}
+                        onClick={() =>
+                          updateAvailability({ availability_status: opt.value })
+                        }
+                        className={`flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border px-3.5 py-2.5 text-left text-xs font-semibold transition ${selected
+                          ? "border-[#143D29] bg-[#143D29] text-white"
+                          : "border-chmsu-border bg-white text-slate-700 hover:border-chmsu-green hover:bg-chmsu-canvas"
+                          }`}
+                      >
+                        <span
+                          className={`h-2.5 w-2.5 shrink-0 rounded-full ${opt.dotClass}`}
+                        />
+                        <span>{opt.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="mt-5 space-y-4 border-t border-chmsu-border pt-5">
+                  <div>
+                    <label
+                      htmlFor="faculty_avail_office"
+                      className="block text-xs font-semibold uppercase tracking-wide text-slate-600"
+                    >
+                      Room / Office Location
+                    </label>
+                    <div className="relative mt-1">
+                      <MapPin className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                      <input
+                        id="faculty_avail_office"
+                        type="text"
+                        value={officeLocation}
+                        onChange={(e) => setOfficeLocation(e.target.value)}
+                        placeholder="e.g., CCS Faculty Room 204"
+                        className="w-full rounded-lg border border-chmsu-border bg-white py-2 pl-9 pr-3 text-sm text-slate-900 outline-none focus:border-chmsu-green"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="faculty_avail_note"
+                      className="block text-xs font-semibold uppercase tracking-wide text-slate-600"
+                    >
+                      Consultation Hours / Status Note
+                    </label>
+                    <input
+                      id="faculty_avail_note"
+                      type="text"
+                      value={availabilityNote}
+                      onChange={(e) => setAvailabilityNote(e.target.value)}
+                      placeholder="e.g., Consultation 1:00 PM – 3:00 PM"
+                      className="mt-1 w-full rounded-lg border border-chmsu-border bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-chmsu-green"
+                    />
+                  </div>
+
+                  <label className="inline-flex cursor-pointer items-center gap-2 text-sm font-medium text-slate-700">
+                    <input
+                      type="checkbox"
+                      checked={showOnKiosk}
+                      onChange={(e) => setShowOnKiosk(e.target.checked)}
+                      className="h-4 w-4 rounded accent-chmsu-green"
+                    />
+                    Display my live status on the Public Campus Kiosk
+                  </label>
+
+                  <div className="flex justify-end pt-2">
+                    <button
+                      type="button"
+                      disabled={savingAvailability}
+                      onClick={() => updateAvailability()}
+                      className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-[#143D29] px-5 py-2.5 text-xs font-bold text-white transition hover:bg-[#0f2e1f] disabled:opacity-60"
+                    >
+                      {savingAvailability ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <Save className="h-4 w-4" />
+                      )}
+                      Save Availability Details
+                    </button>
+                  </div>
+                </div>
               </section>
             </div>
           )}
 
-          {/* TAB 2: READ-ONLY FULL-DETAIL CAMPUS ANNOUNCEMENTS FEED */}
-          {activeTab === "announcements" && (
-            <section className="space-y-4">
-              <div>
-                <h1 className="text-2xl font-bold tracking-tight text-chmsu-forest">
-                  Campus Announcements
-                </h1>
-                <p className="mt-0.5 text-sm text-slate-600">
-                  Official updates for CHMSU {campus.name} and university-wide
-                  announcements.
-                </p>
-              </div>
-
-              {/* Search & Category Filters */}
-              <div className="space-y-3">
-                <div className="relative">
-                  <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                  <input
-                    type="search"
-                    value={newsQuery}
-                    onChange={(e) => setNewsQuery(e.target.value)}
-                    placeholder="Search announcements..."
-                    className="w-full rounded-xl border border-chmsu-border bg-white py-2.5 pl-10 pr-9 text-sm text-slate-900 outline-none focus:border-chmsu-green focus:ring-2 focus:ring-chmsu-green/20"
-                  />
-                  {newsQuery && (
-                    <button
-                      type="button"
-                      onClick={() => setNewsQuery("")}
-                      aria-label="Clear announcement search"
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-slate-400 hover:text-slate-600"
-                    >
-                      <X className="h-4 w-4" />
-                    </button>
-                  )}
-                </div>
-
-                <div className="flex flex-wrap gap-1.5">
-                  {NEWS_CATEGORIES.map((cat) => (
-                    <button
-                      key={cat.value}
-                      type="button"
-                      onClick={() => setNewsCategory(cat.value)}
-                      className={`min-h-9 rounded-lg px-3 text-xs font-semibold transition ${newsCategory === cat.value
-                        ? "bg-chmsu-forest text-white"
-                        : "border border-chmsu-border bg-white text-slate-700 hover:border-chmsu-green"
-                        }`}
-                    >
-                      {cat.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Full-Detail Announcement Cards */}
-              {filteredFeedAnnouncements.length === 0 ? (
-                <div className="rounded-2xl border border-dashed border-chmsu-border bg-white p-8 text-center">
-                  <Newspaper className="mx-auto h-8 w-8 text-slate-400" />
-                  <p className="mt-2 text-sm font-semibold text-slate-700">
-                    No announcements match your filter
-                  </p>
-                  <p className="mt-1 text-xs text-slate-500">
-                    Official updates for CHMSU {campus.name} and university-wide
-                    notices appear here in real time.
-                  </p>
-                </div>
-              ) : (
-                <div className="space-y-3">
-                  {filteredFeedAnnouncements.map((item) => {
-                    const authorLabel = [
-                      item.author?.full_name,
-                      item.author?.office_location || item.author?.department,
-                    ]
-                      .filter(Boolean)
-                      .join(" • ");
-
-                    return (
-                      <article
-                        key={item.id}
-                        className={`rounded-2xl border bg-white p-4 sm:p-5 ${item.priority === "urgent" ||
-                          item.category === "emergency"
-                          ? "border-chmsu-flame/50 bg-orange-50/40"
-                          : item.is_pinned
-                            ? "border-chmsu-gold bg-amber-50/30"
-                            : "border-chmsu-border"
-                          }`}
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="rounded-md bg-chmsu-navy px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-white">
-                              {item.category}
-                            </span>
-                            {item.campus_id === null ? (
-                              <span className="inline-flex items-center gap-1 rounded-md bg-chmsu-green/15 px-2 py-0.5 text-[11px] font-semibold text-chmsu-forest">
-                                <Globe className="h-3 w-3" />
-                                University-Wide
-                              </span>
-                            ) : (
-                              <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
-                                CHMSU {campus.name}
-                              </span>
-                            )}
-                            {item.is_pinned && (
-                              <span className="inline-flex items-center gap-1 rounded-md bg-chmsu-gold/40 px-2 py-0.5 text-[11px] font-semibold text-chmsu-forest">
-                                <Pin className="h-3 w-3" />
-                                Pinned
-                              </span>
-                            )}
-                            {item.priority === "urgent" && (
-                              <span className="rounded-md bg-chmsu-flame px-2 py-0.5 text-[11px] font-bold uppercase text-white">
-                                Urgent
-                              </span>
-                            )}
-                            {item.priority === "high" && (
-                              <span className="rounded-md bg-amber-100 px-2 py-0.5 text-[11px] font-bold uppercase text-amber-900">
-                                High Priority
-                              </span>
-                            )}
-                          </div>
-
-                          <span className="flex items-center gap-1 text-xs text-slate-500 tabular-nums">
-                            <Clock className="h-3.5 w-3.5" />
-                            {formatDateTime(item.published_at || item.created_at)}
-                          </span>
-                        </div>
-
-                        <h2 className="mt-2.5 text-base font-bold text-slate-900 sm:text-lg">
-                          {item.title}
-                        </h2>
-                        <p className="mt-1.5 whitespace-pre-line text-sm leading-relaxed text-slate-700">
-                          {item.body}
-                        </p>
-
-                        <AnnouncementAttachment
-                          url={item.attachment_url}
-                          name={item.attachment_name}
-                          type={item.attachment_type}
-                          size={item.attachment_size}
-                        />
-
-                        <div className="mt-3 flex flex-wrap items-center gap-3">
-                          {item.event_start_at && (
-                            <div className="inline-flex items-center gap-2 rounded-lg border border-chmsu-border bg-chmsu-canvas px-3 py-1.5 text-xs font-semibold text-chmsu-navy">
-                              <Calendar className="h-3.5 w-3.5 text-chmsu-green" />
-                              <span>
-                                {formatDateTime(item.event_start_at)}
-                                {item.event_end_at
-                                  ? ` – ${formatDateTime(item.event_end_at)}`
-                                  : ""}
-                              </span>
-                            </div>
-                          )}
-
-                          {authorLabel && (
-                            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500">
-                              <User className="h-3.5 w-3.5 text-slate-400" />
-                              {authorLabel}
-                            </span>
-                          )}
-                        </div>
-                      </article>
-                    );
-                  })}
-                </div>
-              )}
-            </section>
+          {/* 5. RECORDS (Processed / Completed Archive) */}
+          {activeTab === "records" && (
+            <PersonalRecordsPanel
+              profile={profile}
+              campus={campus}
+              allCampuses={allCampuses}
+              initialDocuments={documents}
+              onDocumentsChanged={setDocuments}
+            />
           )}
 
-          {/* TAB 4: MY PROFILE */}
+          {/* MY PROFILE */}
           {activeTab === "profile" && (
             <UserProfileView profile={profile} campus={campus} />
           )}

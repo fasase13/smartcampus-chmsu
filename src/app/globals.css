@@ -39,19 +39,42 @@ body {
 }
 
 @media print {
+  @page {
+    margin: 12mm;
+  }
+
+  html,
   body {
-    background-color: #ffffff;
+    background-color: #ffffff !important;
+    margin: 0 !important;
+    padding: 0 !important;
   }
 
   .no-print {
     display: none !important;
   }
 
-  .qr-slip-print-root {
+  /* Isolate ONLY the QR Routing Slip portal when open or printing */
+  body:has(> #qr-slip-print-root) > *:not(#qr-slip-print-root),
+  body.printing-qr-slip > *:not(#qr-slip-print-root) {
+    display: none !important;
+  }
+
+  #qr-slip-print-root {
+    display: block !important;
     position: static !important;
-    inset: auto !important;
-    background: #ffffff !important;
+    width: 100% !important;
+    max-width: 680px !important;
+    margin: 0 auto !important;
     padding: 0 !important;
+    background: #ffffff !important;
     box-shadow: none !important;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  #qr-slip-print-root .qr-slip-sheet {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
   }
 }

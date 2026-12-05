@@ -24,7 +24,12 @@ import {
   X,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
-import { ADMIN_PORTAL_ROLES, ROLE_LABELS, ROLES } from "@/lib/constants";
+import {
+  ADMIN_PORTAL_ROLES,
+  ROLE_LABELS,
+  ROLES,
+  getRmoTierInfo,
+} from "@/lib/constants";
 import { broadcastAvatarUpdate, useLiveAvatarUrl } from "@/lib/avatarSync";
 
 const MIN_PASSWORD_LENGTH = 8;
@@ -97,9 +102,12 @@ export default function UserProfileView({
   const canSelfResetPassword = ["student", "faculty", "staff", "rmo"].includes(
     profile?.role
   );
+  const rmoTier = getRmoTierInfo(profile, campus);
   const roleLabel = isSuperadmin
     ? "System Admin"
-    : ROLE_LABELS[profile.role] ?? profile.role ?? "User";
+    : rmoTier.label
+      ? `${ROLE_LABELS[profile.role]} (${rmoTier.label})`
+      : ROLE_LABELS[profile.role] ?? profile.role ?? "User";
 
   const resolvedCampusName = isSuperadmin
     ? "All 4 Campuses"

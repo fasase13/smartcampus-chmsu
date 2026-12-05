@@ -143,14 +143,13 @@ export default function UnifiedLoginCard() {
         return;
       }
 
-      // 3. Institutional Management ALWAYS lands on /management (ignore campus ?next= params)
+      // 3. Route automatically based on verified database record (campus + role)
       if (payload.role === "management") {
-        router.push("/management");
+        const campusSlug = payload.campus_slug || "talisay";
+        router.push(`/${campusSlug}/rmo`);
         router.refresh();
         return;
       }
-
-      // 4. Route automatically based on verified database record (campus + role)
       const isSafeNext =
         nextParam &&
         nextParam.startsWith("/") &&

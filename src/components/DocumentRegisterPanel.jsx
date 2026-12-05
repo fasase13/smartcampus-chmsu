@@ -30,7 +30,7 @@ const DOCUMENT_REGISTER_ALLOWED_ROLES = [
 ];
 
 const FORBIDDEN_REGISTER_MESSAGE =
-  "Administrators, Institutional Management, and students are not permitted to register or send documents.";
+  "Administrators and students are not permitted to register or send documents.";
 import {
   getAllDestinationOfficesForCampus,
   getDestinationOfficesForCampus,
@@ -301,6 +301,7 @@ export default function DocumentRegisterPanel({
         .from("documents")
         .insert({
           tracking_code: trackingCode.trim().toUpperCase(),
+          campus_id: originCampusId,
           origin_campus_id: originCampusId,
           current_campus_id: isRmoUser ? destinationCampusId : originCampusId,
           current_office: isRmoUser
@@ -464,7 +465,9 @@ export default function DocumentRegisterPanel({
         type: "success",
         message: isRmoUser
           ? `Document ${finalDoc.tracking_code} registered! QR Routing Slip is ready to print.`
-          : `Submission ${finalDoc.tracking_code} sent! It is now in the Pending RMO Verification queue at CHMSU ${originCampusName}.`,
+          : isInterCampus
+            ? `Cross-campus submission ${finalDoc.tracking_code} sent! It has been routed to Central RMO (Talisay Main) for verification.`
+            : `Submission ${finalDoc.tracking_code} sent! It is now in the Pending Verification queue at CHMSU ${originCampusName} RMO.`,
       });
     } finally {
       setSubmitting(false);
@@ -746,15 +749,42 @@ export default function DocumentRegisterPanel({
           </div>
 
           {!isRmoUser && (
-            <div className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-950">
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+            <div
+              className={`flex items-start gap-2.5 rounded-xl border px-4 py-3 text-xs ${
+                destinationCampusId && destinationCampusId !== originCampusId
+                  ? "border-indigo-200 bg-indigo-50 text-indigo-950"
+                  : "border-amber-200 bg-amber-50 text-amber-950"
+              }`}
+            >
+              <AlertCircle
+                className={`mt-0.5 h-4 w-4 shrink-0 ${
+                  destinationCampusId && destinationCampusId !== originCampusId
+                    ? "text-indigo-700"
+                    : "text-amber-700"
+                }`}
+              />
               <p className="leading-relaxed">
-                Your submission will be sent to your campus{" "}
-                <span className="font-bold">
-                  Records Management Office (RMO)
-                </span>{" "}
-                for verification, SLA assignment, and QR routing slip
-                activation.
+                {destinationCampusId &&
+                destinationCampusId !== originCampusId ? (
+                  <>
+                    <span className="font-bold">Cross-campus transaction:</span>{" "}
+                    Your submission will be automatically routed to and verified
+                    by the{" "}
+                    <span className="font-bold">
+                      Central RMO (Talisay Main)
+                    </span>
+                    .
+                  </>
+                ) : (
+                  <>
+                    <span className="font-bold">Same-campus transaction:</span>{" "}
+                    Your submission will be verified by your campus{" "}
+                    <span className="font-bold">
+                      Records Management Office (Campus RMO)
+                    </span>
+                    .
+                  </>
+                )}
               </p>
             </div>
           )}

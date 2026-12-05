@@ -6,6 +6,7 @@ import {
   Activity,
   AlertCircle,
   AlertTriangle,
+  Archive,
   Building2,
   CheckCircle2,
   Clock,
@@ -19,6 +20,7 @@ import {
   Pin,
   Plus,
   Search,
+  Settings,
   Trash2,
   UserCheck,
   UserX,
@@ -30,6 +32,7 @@ import { createClient } from "@/lib/supabase/client";
 import { useSupabaseRealtime } from "@/hooks/useSupabaseRealtime";
 import RegistrationReviewModal from "@/components/RegistrationReviewModal";
 import UserDetailsModal from "@/components/UserDetailsModal";
+import AdminRecordsPanel from "@/components/AdminRecordsPanel";
 import LiveNotificationBell from "@/components/LiveNotificationBell";
 import HeaderAccountMenu from "@/components/HeaderAccountMenu";
 import {
@@ -144,6 +147,7 @@ export default function SuperadminPortalClient({
   campuses,
   initialUsers,
   initialAnnouncements,
+  initialDocuments = [],
   initialAuditLogs,
   initialDocumentRoutes = [],
   initialSettings,
@@ -156,12 +160,17 @@ export default function SuperadminPortalClient({
   );
 
   const normalizedInitialTab =
-    initialTab === "overview" ||
-      initialTab === "analytics" ||
-      initialTab === "alerts" ||
-      initialTab === "documents"
-      ? "dashboard"
-      : initialTab || "dashboard";
+    initialTab === "maintenance"
+      ? "settings"
+      : initialTab === "audit"
+        ? "reports"
+        : initialTab === "overview" ||
+            initialTab === "analytics" ||
+            initialTab === "alerts"
+          ? "dashboard"
+          : initialTab === "documents"
+            ? "records"
+            : initialTab || "dashboard";
   const [activeTab, setActiveTab] = useState(normalizedInitialTab);
   const [signingOut, setSigningOut] = useState(false);
   const [feedback, setFeedback] = useState(null);
@@ -170,9 +179,11 @@ export default function SuperadminPortalClient({
 
   const [users, setUsers] = useState(initialUsers);
   const [announcements, setAnnouncements] = useState(initialAnnouncements);
+  const [documents, setDocuments] = useState(initialDocuments);
   const [auditLogs, setAuditLogs] = useState(initialAuditLogs);
   const [documentRoutes, setDocumentRoutes] = useState(initialDocumentRoutes);
   const [settings, setSettings] = useState(initialSettings);
+  const [announcementSubTab, setAnnouncementSubTab] = useState("all");
 
   // Dashboard campus filter & donut hover state
   const [analyticsCampusId, setAnalyticsCampusId] = useState("all");
@@ -275,12 +286,25 @@ export default function SuperadminPortalClient({
     }
   }, []);
 
+  const refreshDocuments = useCallback(async () => {
+    const supabase = createClient();
+    const { data } = await supabase
+      .from("documents")
+      .select(
+        "id, tracking_code, qr_token, campus_id, origin_campus_id, current_campus_id, destination_campus_id, is_cross_campus, title, description, document_type, priority, status, sender_name, sender_office, current_office, destination_office, current_holder_id, requested_recipient_id, created_by, file_path, file_name, file_mime_type, file_size_bytes, sla_hours, due_at, is_delayed, delayed_at, completed_at, rmo_remarks, created_at, updated_at, requested_recipient:requested_recipient_id(full_name), current_holder:current_holder_id(full_name), document_routes(campus_id, to_office, action, to_user_id, acted_by, created_at, to_user:to_user_id(full_name, role), actor:acted_by(full_name, role))"
+      )
+      .order("created_at", { ascending: false })
+      .limit(500);
+    if (data) setDocuments(data);
+  }, []);
+
   // Background Realtime sync (debounced + focus re-sync)
   useSupabaseRealtime({
     channelName: `superadmin-realtime-${profile.id}`,
     tables: [
       "profiles",
       "announcements",
+      "documents",
       "audit_logs",
       "document_routes",
       "system_settings",
@@ -289,6 +313,7 @@ export default function SuperadminPortalClient({
       if (!payload || payload.eventType === "FOCUS_SYNC") {
         refreshUsers();
         refreshAnnouncements();
+        refreshDocuments();
         refreshAuditLogs();
         refreshSettings();
         return;
@@ -297,6 +322,8 @@ export default function SuperadminPortalClient({
         refreshUsers();
       } else if (payload.table === "announcements") {
         refreshAnnouncements();
+      } else if (payload.table === "documents") {
+        refreshDocuments();
       } else if (payload.table === "system_settings") {
         refreshSettings();
       } else {
@@ -458,7 +485,6 @@ export default function SuperadminPortalClient({
       { role: ROLES.FACULTY, label: "Faculty" },
       { role: ROLES.STAFF, label: "Staff" },
       { role: ROLES.RMO, label: "Records Management Officers (RMO)" },
-      { role: ROLES.MANAGEMENT, label: "Institutional Management" },
       { role: ROLES.CAMPUS_ADMIN, label: "Campus Admins" },
     ];
     return roleSpecs.map((spec) => ({
@@ -926,18 +952,19 @@ export default function SuperadminPortalClient({
     { id: "users", label: "Platform Users", icon: Users },
     {
       id: "registrations",
-      label: "Pending Registrations",
+      label: "Registrations",
       icon: UserCheck,
       badge: pendingRegistrations.length,
     },
     { id: "announcements", label: "Announcements", icon: Megaphone },
     {
-      id: "maintenance",
-      label: "System Maintenance",
-      icon: Wrench,
+      id: "settings",
+      label: "System Settings",
+      icon: Settings,
       alertDot: settings?.maintenance_mode,
     },
-    { id: "audit", label: "Reports", icon: Activity },
+    { id: "records", label: "Records", icon: Archive },
+    { id: "reports", label: "Reports", icon: Activity },
   ];
 
   return (
@@ -1996,10 +2023,48 @@ export default function SuperadminPortalClient({
                 </form>
               )}
 
-              <div className="flex items-center justify-between gap-3">
-                <h2 className="text-sm font-bold text-slate-700">
-                  Published Announcements ({filteredAnnouncements.length})
-                </h2>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap gap-2">
+                  {[
+                    {
+                      id: "all",
+                      label: "All Announcements",
+                      count: filteredAnnouncements.length,
+                    },
+                    {
+                      id: "mine",
+                      label: "My Published Announcements",
+                      count: filteredAnnouncements.filter(
+                        (a) => a.author_id === profile.id
+                      ).length,
+                    },
+                  ].map((tab) => {
+                    const active = announcementSubTab === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setAnnouncementSubTab(tab.id)}
+                        className={`inline-flex cursor-pointer items-center gap-2 rounded-lg px-4 py-2 text-xs font-bold transition ${
+                          active
+                            ? "bg-[#143D29] text-white"
+                            : "border border-chmsu-border bg-white text-slate-700 hover:border-chmsu-green"
+                        }`}
+                      >
+                        <span>{tab.label}</span>
+                        <span
+                          className={`rounded-md px-2 py-0.5 text-[10px] font-bold tabular-nums ${
+                            active
+                              ? "bg-white/20 text-white"
+                              : "bg-slate-100 text-slate-700"
+                          }`}
+                        >
+                          {tab.count}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
                 <select
                   value={announcementCampusFilter}
                   onChange={(e) => setAnnouncementCampusFilter(e.target.value)}
@@ -2016,12 +2081,23 @@ export default function SuperadminPortalClient({
               </div>
 
               <div className="space-y-3">
-                {filteredAnnouncements.length === 0 ? (
-                  <div className="rounded-2xl border border-chmsu-border bg-white p-8 text-center text-sm text-slate-500">
-                    No announcements found for this filter.
-                  </div>
-                ) : (
-                  filteredAnnouncements.map((item) => (
+                {(() => {
+                  const displayedAnnouncements =
+                    announcementSubTab === "mine"
+                      ? filteredAnnouncements.filter(
+                          (a) => a.author_id === profile.id
+                        )
+                      : filteredAnnouncements;
+                  if (displayedAnnouncements.length === 0) {
+                    return (
+                      <div className="rounded-2xl border border-chmsu-border bg-white p-8 text-center text-sm text-slate-500">
+                        {announcementSubTab === "mine"
+                          ? "You have not published any announcements yet."
+                          : "No announcements found for this filter."}
+                      </div>
+                    );
+                  }
+                  return displayedAnnouncements.map((item) => (
                     <article
                       key={item.id}
                       className="rounded-2xl border border-chmsu-border bg-white p-4"
@@ -2124,14 +2200,14 @@ export default function SuperadminPortalClient({
                         </div>
                       </div>
                     </article>
-                  ))
-                )}
+                  ));
+                })()}
               </div>
             </div>
           )}
 
-          {/* TAB 7: SYSTEM MAINTENANCE MODE */}
-          {activeTab === "maintenance" && (
+          {/* TAB 5: SYSTEM SETTINGS (Maintenance Mode & Platform Controls) */}
+          {activeTab === "settings" && (
             <div className="space-y-5">
               <div>
                 <h1 className="text-2xl font-bold text-chmsu-forest">
@@ -2273,8 +2349,18 @@ export default function SuperadminPortalClient({
             </div>
           )}
 
-          {/* TAB 8: SYSTEM LOGS & DOCUMENT LOGS */}
-          {activeTab === "audit" && (
+          {/* TAB 6: RECORDS (USER RECORDS + DOCUMENT RECORDS ACROSS ALL 4 CAMPUSES) */}
+          {activeTab === "records" && (
+            <AdminRecordsPanel
+              allCampuses={campuses}
+              users={users}
+              documents={documents}
+              isSuperadmin
+            />
+          )}
+
+          {/* TAB 7: REPORTS (SYSTEM LOGS & DOCUMENT LOGS) */}
+          {activeTab === "reports" && (
             <div className="space-y-4">
               <div>
                 <h1 className="text-2xl font-bold text-chmsu-forest">

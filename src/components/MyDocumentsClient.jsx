@@ -51,6 +51,15 @@ function isProcessedStatus(status) {
   return status === "completed" || status === "processed" || status === "archived";
 }
 
+function isCompletedDoc(doc) {
+  if (!doc) return false;
+  return (
+    isProcessedStatus(doc.status) ||
+    Boolean(doc.completed_at) ||
+    Boolean(doc.is_locked)
+  );
+}
+
 function isUnverifiedStatus(status) {
   return status === "pending_rmo_verification" || status === "returned_by_rmo";
 }
@@ -110,6 +119,8 @@ export default function MyDocumentsClient({
   initialDocuments = [],
   initialBucket = "incoming",
   onDocumentsChanged,
+  headerAction = null,
+  hideProcessedTab = false,
 }) {
   const campusMap = useMemo(
     () => Object.fromEntries(allCampuses.map((c) => [c.id, c])),
@@ -207,7 +218,7 @@ export default function MyDocumentsClient({
     const { data } = await supabase
       .from("documents")
       .select(
-        "id, tracking_code, qr_token, origin_campus_id, current_campus_id, destination_campus_id, title, description, document_type, priority, status, sender_name, sender_office, current_office, destination_office, current_holder_id, requested_recipient_id, created_by, file_path, file_name, file_mime_type, file_size_bytes, sla_hours, due_at, is_delayed, delayed_at, completed_at, rmo_remarks, created_at, updated_at"
+        "id, tracking_code, qr_token, campus_id, origin_campus_id, current_campus_id, destination_campus_id, is_cross_campus, title, description, document_type, priority, status, sender_name, sender_office, current_office, destination_office, current_holder_id, requested_recipient_id, created_by, file_path, file_name, file_mime_type, file_size_bytes, sla_hours, due_at, is_delayed, delayed_at, completed_at, rmo_remarks, created_at, updated_at, requested_recipient:requested_recipient_id(full_name), current_holder:current_holder_id(full_name), document_routes(campus_id, to_office, action, to_user_id, acted_by, created_at, to_user:to_user_id(full_name, role), actor:acted_by(full_name, role))"
       )
       .order("updated_at", { ascending: false })
       .limit(150);
@@ -301,12 +312,12 @@ export default function MyDocumentsClient({
 
   const isAlreadyReceived = Boolean(
     activeDoc &&
-      !isProcessedStatus(activeDoc.status) &&
-      (activeDoc.status === "received" ||
-        activeDoc.status === "in_review" ||
-        (activeDoc.status === "delayed" &&
-          latestNonSystemRoute?.action === "received") ||
-        latestNonSystemRoute?.action === "received")
+    !isProcessedStatus(activeDoc.status) &&
+    (activeDoc.status === "received" ||
+      activeDoc.status === "in_review" ||
+      (activeDoc.status === "delayed" &&
+        latestNonSystemRoute?.action === "received") ||
+      latestNonSystemRoute?.action === "received")
   );
 
   async function executeCustodyAction(actionType) {
@@ -370,18 +381,22 @@ export default function MyDocumentsClient({
       return;
     }
 
-    if (actionType === "completed" && !isRmoUser) {
+    const isOriginalSender = activeDoc.created_by === profile.id;
+
+    if (actionType === "completed" && !isOriginalSender && !isRmoUser) {
       setFeedback({
         type: "error",
         message:
-          "Only Records Management Office (RMO) personnel may mark a document as Processed. Please forward signed documents back to RMO for final release and archiving.",
+          "Only the original document sender (after receiving the signed document back) or authorized RMO personnel may mark this document as Completed.",
       });
       return;
     }
 
     if (actionType === "completed") {
       const confirmed = window.confirm(
-        "Marking this document as Processed will permanently lock it in records and notify the original sender for pickup. Continue?"
+        isOriginalSender
+          ? "Marking this document as Completed will permanently close and lock this transaction in records. Continue?"
+          : "Marking this document as Completed will permanently lock it in records and notify the original sender. Continue?"
       );
       if (!confirmed) return;
     }
@@ -560,11 +575,11 @@ export default function MyDocumentsClient({
     () =>
       isFacultyOrStaff
         ? documents.filter(
-            (d) =>
-              d.created_by === profile.id &&
-              (d.status === "pending_rmo_verification" ||
-                d.status === "returned_by_rmo")
-          )
+          (d) =>
+            d.created_by === profile.id &&
+            (d.status === "pending_rmo_verification" ||
+              d.status === "returned_by_rmo")
+        )
         : [],
     [documents, isFacultyOrStaff, profile.id]
   );
@@ -636,9 +651,9 @@ export default function MyDocumentsClient({
 
   const activeStatusMeta = activeDoc
     ? DOCUMENT_STATUS_META[activeDoc.status] ?? {
-        label: activeDoc.status,
-        badgeClass: "bg-slate-100 text-slate-700 border-slate-200",
-      }
+      label: activeDoc.status,
+      badgeClass: "bg-slate-100 text-slate-700 border-slate-200",
+    }
     : null;
   const activeSla = activeDoc ? getSlaSummary(activeDoc) : null;
   const isDocLocked = Boolean(activeDoc && isProcessedStatus(activeDoc.status));
@@ -652,22 +667,22 @@ export default function MyDocumentsClient({
 
   const canReceiveCurrentDoc = Boolean(
     activeDoc &&
-      canMutateCustody &&
-      !isDocLocked &&
-      !isDocUnverified &&
-      !isAlreadyReceived &&
-      (activeDoc.current_holder_id === profile.id ||
-        (activeDoc.current_holder_id === null &&
-          activeDoc.current_campus_id === campus?.id))
+    canMutateCustody &&
+    !isDocLocked &&
+    !isDocUnverified &&
+    !isAlreadyReceived &&
+    (activeDoc.current_holder_id === profile.id ||
+      (activeDoc.current_holder_id === null &&
+        activeDoc.current_campus_id === campus?.id))
   );
 
   const canActOnReceivedDoc = Boolean(
     activeDoc &&
-      canMutateCustody &&
-      !isDocLocked &&
-      !isDocUnverified &&
-      isAlreadyReceived &&
-      activeDoc.current_holder_id === profile.id
+    canMutateCustody &&
+    !isDocLocked &&
+    !isDocUnverified &&
+    isAlreadyReceived &&
+    activeDoc.current_holder_id === profile.id
   );
 
   const isCurrentCustodian = canReceiveCurrentDoc || canActOnReceivedDoc;
@@ -701,12 +716,12 @@ export default function MyDocumentsClient({
   const bucketTabs = [
     ...(isFacultyOrStaff
       ? [
-          {
-            id: "pending_verification",
-            label: "Pending Verification",
-            count: pendingVerificationDocs.length,
-          },
-        ]
+        {
+          id: "pending_verification",
+          label: "Pending Verification",
+          count: pendingVerificationDocs.length,
+        },
+      ]
       : []),
     {
       id: "incoming",
@@ -723,11 +738,15 @@ export default function MyDocumentsClient({
       label: "Sent by Me",
       count: sentByMeDocs.length,
     },
-    {
-      id: "processed",
-      label: "Processed Records",
-      count: processedDocs.length,
-    },
+    ...(!hideProcessedTab
+      ? [
+        {
+          id: "processed",
+          label: "Processed Records",
+          count: processedDocs.length,
+        },
+      ]
+      : []),
   ];
 
   return (
@@ -745,17 +764,17 @@ export default function MyDocumentsClient({
             {campus?.name ?? "CHMSU"}.
           </p>
         </div>
+        {headerAction && <div className="shrink-0">{headerAction}</div>}
       </div>
 
       {/* Feedback Banner */}
       {feedback && (
         <div
           role="status"
-          className={`flex items-center justify-between gap-3 rounded-xl border px-4 py-3 text-sm ${
-            feedback.type === "error"
-              ? "border-red-200 bg-red-50 text-red-800"
-              : "border-emerald-200 bg-emerald-50 text-emerald-900"
-          }`}
+          className={`flex items-center justify-between gap-3 rounded-xl border px-4 py-3 text-sm ${feedback.type === "error"
+            ? "border-red-200 bg-red-50 text-red-800"
+            : "border-emerald-200 bg-emerald-50 text-emerald-900"
+            }`}
         >
           <div className="flex items-center gap-2.5">
             {feedback.type === "error" ? (
@@ -786,19 +805,17 @@ export default function MyDocumentsClient({
                 key={tab.id}
                 type="button"
                 onClick={() => setFilterTab(tab.id)}
-                className={`inline-flex cursor-pointer items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
-                  active
-                    ? "bg-chmsu-forest text-white"
-                    : "border border-chmsu-border bg-chmsu-canvas text-slate-700 hover:border-chmsu-green"
-                }`}
+                className={`inline-flex cursor-pointer items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition ${active
+                  ? "bg-chmsu-forest text-white"
+                  : "border border-chmsu-border bg-chmsu-canvas text-slate-700 hover:border-chmsu-green"
+                  }`}
               >
                 <span>{tab.label}</span>
                 <span
-                  className={`rounded-md px-2 py-0.5 text-[10px] font-bold tabular-nums ${
-                    active
-                      ? "bg-white/20 text-white"
-                      : "bg-slate-200/80 text-slate-700"
-                  }`}
+                  className={`rounded-md px-2 py-0.5 text-[10px] font-bold tabular-nums ${active
+                    ? "bg-white/20 text-white"
+                    : "bg-slate-200/80 text-slate-700"
+                    }`}
                 >
                   {tab.count}
                 </span>
@@ -851,9 +868,8 @@ export default function MyDocumentsClient({
                     key={doc.id}
                     type="button"
                     onClick={() => selectDocument(doc)}
-                    className={`block w-full px-4 py-3.5 text-left transition hover:bg-slate-50 ${
-                      isSelected ? "bg-emerald-50/70" : "bg-white"
-                    }`}
+                    className={`block w-full px-4 py-3.5 text-left transition hover:bg-slate-50 ${isSelected ? "bg-emerald-50/70" : "bg-white"
+                      }`}
                   >
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="font-mono text-xs font-bold text-chmsu-green">
@@ -1055,7 +1071,7 @@ export default function MyDocumentsClient({
                     {campusMap[
                       isDocUnverified
                         ? activeDoc.destination_campus_id ||
-                          activeDoc.current_campus_id
+                        activeDoc.current_campus_id
                         : activeDoc.current_campus_id
                     ]?.name ?? "?"}
                   </p>
@@ -1070,7 +1086,7 @@ export default function MyDocumentsClient({
                       <span className="font-semibold text-slate-700">
                         {activeRequestedRecipientId
                           ? recipientNames[activeRequestedRecipientId] ||
-                            "Assigned Recipient"
+                          "Assigned Recipient"
                           : "Any authorized office staff"}
                       </span>
                     </p>
@@ -1086,9 +1102,8 @@ export default function MyDocumentsClient({
                     {slaTargetDays ? formatSlaDays(slaTargetDays) : "—"}
                   </p>
                   <p
-                    className={`font-semibold tabular-nums ${
-                      activeSla?.overdue ? "text-[#DC2626]" : "text-slate-600"
-                    }`}
+                    className={`font-semibold tabular-nums ${activeSla?.overdue ? "text-[#DC2626]" : "text-slate-600"
+                      }`}
                   >
                     {activeSla?.label}
                   </p>
@@ -1150,9 +1165,11 @@ export default function MyDocumentsClient({
                   {canReceiveCurrentDoc ? (
                     <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                       <p className="text-xs text-slate-600">
-                        {isRmoUser
-                          ? "Confirm receipt to take custody of this document. Once received, you can Forward, Return, or Mark as Processed."
-                          : "Confirm receipt to take custody of this document. Once received, you can Forward or Return it (forward signed documents back to RMO for final archiving)."}
+                        {activeDoc.created_by === profile.id
+                          ? "Confirm receipt of your returned document. Once received, you can click Completed to permanently close this transaction."
+                          : isRmoUser
+                            ? "Confirm receipt to take custody of this document. Once received, you can Forward, Return, or mark it Completed."
+                            : "Confirm receipt to take custody of this document. Once received, you can Forward it back to the original sender or next office, or Return it with remarks."}
                       </p>
                       <button
                         type="button"
@@ -1170,9 +1187,10 @@ export default function MyDocumentsClient({
                     </div>
                   ) : (
                     <div
-                      className={`grid grid-cols-1 gap-2 ${
-                        isRmoUser ? "sm:grid-cols-3" : "sm:grid-cols-2"
-                      }`}
+                      className={`grid grid-cols-1 gap-2 ${activeDoc.created_by === profile.id || isRmoUser
+                        ? "sm:grid-cols-3"
+                        : "sm:grid-cols-2"
+                        }`}
                     >
                       <button
                         type="button"
@@ -1198,19 +1216,19 @@ export default function MyDocumentsClient({
                         Return
                       </button>
 
-                      {isRmoUser && (
+                      {(activeDoc.created_by === profile.id || isRmoUser) && (
                         <button
                           type="button"
                           disabled={acting || loadingRoutes}
                           onClick={() => executeCustodyAction("completed")}
-                          className="inline-flex min-h-11 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-chmsu-green px-3 py-2 text-xs font-semibold text-white transition hover:bg-chmsu-forest disabled:cursor-not-allowed disabled:opacity-60"
+                          className="inline-flex min-h-11 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-2 text-xs font-bold text-white transition hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-60"
                         >
                           {acting ? (
                             <Loader2 className="h-4 w-4 animate-spin" />
                           ) : (
                             <FileCheck2 className="h-4 w-4" />
                           )}
-                          Mark as Processed
+                          Completed
                         </button>
                       )}
                     </div>
@@ -1224,7 +1242,7 @@ export default function MyDocumentsClient({
                           <ArrowRightLeft className="h-4 w-4 text-chmsu-green" />
                           Forward to Next Office / Campus
                         </p>
-                        {!isRmoUser && (
+                        {activeDoc.created_by !== profile.id && (
                           <button
                             type="button"
                             onClick={() => {
@@ -1236,27 +1254,27 @@ export default function MyDocumentsClient({
                                 "talisay";
                               const allOffices =
                                 getAllDestinationOfficesForCampus(targetSlug);
-                              const rmoMatch =
-                                allOffices.find((o) =>
-                                  /records management office/i.test(o)
-                                ) ||
-                                allOffices.find((o) =>
-                                  /administrative \/ general services/i.test(o)
-                                ) ||
-                                "";
+                              const senderOfficeMatch =
+                                allOffices.find(
+                                  (o) =>
+                                    o.toLowerCase() ===
+                                    String(activeDoc.sender_office ?? "")
+                                      .trim()
+                                      .toLowerCase()
+                                ) || "";
                               setForwardCampusId(targetCampusId);
-                              setForwardOffice(rmoMatch);
-                              setForwardHolderId("");
-                              if (rmoMatch) {
+                              setForwardOffice(senderOfficeMatch);
+                              setForwardHolderId(activeDoc.created_by || "");
+                              if (senderOfficeMatch) {
                                 fetchForwardRecipients(
                                   targetCampusId,
-                                  rmoMatch
+                                  senderOfficeMatch
                                 );
                               }
                             }}
                             className="cursor-pointer rounded-md border border-chmsu-forest/30 bg-white px-2.5 py-1 text-[11px] font-semibold text-chmsu-forest transition hover:bg-chmsu-canvas"
                           >
-                            Route Signed Copy to Campus RMO
+                            Forward Signed Document Back to Original Sender
                           </button>
                         )}
                       </div>
@@ -1373,11 +1391,10 @@ export default function MyDocumentsClient({
                     {activeRoutes.map((step) => (
                       <li key={step.id} className="relative text-xs">
                         <span
-                          className={`absolute -left-[22px] top-1 h-2.5 w-2.5 rounded-full ${
-                            step.action === "delay_flagged"
-                              ? "bg-[#DC2626]"
-                              : "bg-chmsu-forest"
-                          }`}
+                          className={`absolute -left-[22px] top-1 h-2.5 w-2.5 rounded-full ${step.action === "delay_flagged"
+                            ? "bg-[#DC2626]"
+                            : "bg-chmsu-forest"
+                            }`}
                         />
                         <div className="flex items-center justify-between gap-2">
                           <span className="font-bold text-slate-900">
