@@ -610,12 +610,12 @@ export default function MyDocumentsClient({
     () =>
       isFacultyOrStaff
         ? documents.filter(
-            (d) =>
-              !isCompletedDoc(d) &&
-              d.created_by === profile.id &&
-              (d.status === "pending_rmo_verification" ||
-                d.status === "returned_by_rmo")
-          )
+          (d) =>
+            !isCompletedDoc(d) &&
+            d.created_by === profile.id &&
+            (d.status === "pending_rmo_verification" ||
+              d.status === "returned_by_rmo")
+        )
         : [],
     [documents, isFacultyOrStaff, profile.id]
   );

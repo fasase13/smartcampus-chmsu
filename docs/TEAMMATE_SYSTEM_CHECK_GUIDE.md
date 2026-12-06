@@ -1,173 +1,221 @@
-# SmartCampus CHMSU — Teammate System Verification & QA Checklist Guide
+# SmartCampus CHMSU — Teammate System Verification Guide & QA Checklist
 
-> **Ground-Truth Codebase Edition** · Verified against commit `4bfa8c7` (`main`)  
-> **Scope:** All 4 CHMSU Campuses (`talisay`, `alijis`, `binalbagan`, `fortune-towne`), 7 User Roles, Public Kiosk, and Supabase Cloud Backend.
-
-Use this interactive checklist (`- [ ]`) directly in VS Code or GitHub to verify every feature, role boundary, and UI/UX standard after pulling the latest updates.
-
----
-
-## Quick Reference: Campuses, Roles & Entry Routes
-
-| Campus | Code | URL Slug |
-| :--- | :---: | :--- |
-| CHMSU Talisay (Main) | `TAL` | `talisay` |
-| CHMSU Alijis | `ALJ` | `alijis` |
-| CHMSU Binalbagan | `BIN` | `binalbagan` |
-| CHMSU Fortune Towne | `FTW` | `fortune-towne` |
-
-| Role (`profiles.role`) | Display Label | Login Entry | Default Portal Route |
-| :--- | :--- | :--- | :--- |
-| `superadmin` | Superadmin | `/sys-admin` | `/superadmin` |
-| `campus_admin` | Campus Admin | `/campus-admin` | `/[campus]/admin` |
-| `management` | Institutional Management | `/login/[campus]` | `/management` |
-| `rmo` | Records Management Officer | `/login/[campus]` | `/[campus]/rmo` |
-| `faculty` | Faculty | `/login/[campus]` | `/[campus]/faculty` |
-| `staff` | Staff | `/login/[campus]` | `/[campus]/office` or `/[campus]/faculty` |
-| `student` | Student | `/login/[campus]` | `/[campus]/student` |
-| *(Public / Logged Out)* | Public Campus Kiosk | *(No login required)* | `/[campus]/kiosk` |
+> **Platform:** SmartCampus CHMSU — Multi-Campus Interactive Information Kiosk, Student Portal & QR-Based Document Tracking System  
+> **University:** Carlos Hilado Memorial State University (**Talisay (Main)**, **Alijis**, **Binalbagan**, **Fortune Towne**)  
+> **Codebase Baseline:** Branch `main` (`93fc58f`) &bull; Next.js 16 (App Router) + Supabase Cloud + Tailwind CSS  
+> **Printable Edition:** `docs/SmartCampus_CHMSU_Teammate_QA_Guide.pdf`
 
 ---
 
-## Section 1: Pre-Flight Local Setup Check (5-Minute Sanity Check)
+## 1. Quick Start & Testing Environment Setup
 
-Complete these checks before starting functional testing:
+### 1.1 Pre-Flight Commands
+Run these commands in PowerShell from the repository root before starting QA:
 
-- [ ] **Sync Git with `main`** → Run `git pull origin main` and `git log -1 --oneline` → Confirm your local `HEAD` matches the latest `main` commit (`4bfa8c7` or newer).
-- [ ] **Verify `.env.local` Configuration** → Confirm `.env.local` exists in the project root with the shared Supabase Cloud values (`NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY`).
-  > **Note:** Do **not** re-run SQL migrations in `supabase/` that have already been applied to the shared Supabase Cloud database unless explicitly instructed after a brand-new migration is added.
-- [ ] **Install Dependencies** → Run `npm install` → Completes with zero fatal dependency errors.
-- [ ] **Run ESLint Check** → Run `npm run lint` → Exits with code `0` (zero errors, zero warnings).
-- [ ] **Run Production Build Check** → Run `npm run build` → Next.js compiles cleanly with zero TypeScript or bundler errors.
-- [ ] **Start Local Dev Server** → Run `npm run dev` → Server listens on `http://localhost:3000`.
-- [ ] **Browser Console Sanity Check** → Open `http://localhost:3000` in Chrome/Edge with DevTools (`F12` → Console) open → Confirm zero uncaught runtime errors, zero hydration mismatches, and zero failed asset loads.
-
----
-
-## Section 2: Role-by-Role Functional Test Checklists
-
-Format: **Action to Perform → Exact Expected Result**
-
-### 2.1 Registration, ID Upload & Verification Flow (`/register`, `/register/complete`, `/pending-approval`)
-
-- [ ] **Student Registration (Cascading College → Program)** → Open `/register`, select any campus (e.g., `talisay`), verify email OTP, and on `/register/complete` select **Student** → Confirm **College / Department** and **Program** cascading dropdowns show only verified programs for that campus.
-- [ ] **Removed Legacy Fields Check** → On `/register/complete` across all 4 self-register roles (`Student`, `Faculty`, `Staff`, `Records Management Officer`) → Confirm the old **Job Title** dropdown and **"Do you have a class to teach?" (Yes/No)** radio controls are completely absent.
-- [ ] **School ID Upload (Student)** → Upload valid **Front of School ID** and **Back of School ID** images (JPG/PNG/WebP, ≤ 5 MB) and submit → Redirects to `/pending-approval` showing pending verification status.
-- [ ] **Faculty / Staff / RMO Registration (Cascading Office Category → Office)** → Register a new `faculty`, `staff`, or `rmo` account on `/register/complete` → Confirm the form displays **Office Category** → **Office** cascading dropdowns (no College/Department dropdown), and uploads Front & Back School IDs cleanly.
-- [ ] **Pending Account Status Badge** → Sign in as System Admin (`/superadmin` → **Platform Users**) or Campus Admin (`/[campus]/admin` → **Campus Users**) → Confirm newly registered users display an amber **`Pending`** (`rounded-md`) status badge — **NOT** `Deactivated`.
-- [ ] **Return for Correction Flow** → In **Pending Registrations** (or **Campus Registrations**), click **Review**, select **Return for Correction**, flag one or more fields with remarks, and submit → Have the applicant sign in → `/pending-approval` automatically redirects them to `/register/complete` displaying the flagged remarks; editing and resubmitting returns the registration to pending review.
-- [ ] **Approve Registration Flow** → Admin clicks **Approve** in the registration review modal → User's `approval_status` becomes `approved`, `is_active` becomes `true`, status updates to **`Active`**, and signing in routes them directly to their role's default portal.
-
----
-
-### 2.2 Authentication, Profile & Security (`My Profile` across all roles)
-
-- [ ] **Login & Logout Audit Trail** → Sign in and sign out across portals → Open System Admin **Reports → System Logs** (or Campus Admin **Campus Reports** for non-superadmin campus users) → Confirm readable **`Signed In`** and **`Signed Out`** entries appear with actor name, email, and timestamp.
-- [ ] **Upload Circular Profile Avatar** → Open **My Profile** in any portal, click the circular avatar upload trigger, and choose a JPG/PNG/WebP image (≤ 5 MB) → Avatar uploads to Supabase `avatars` storage, updates live in both **My Profile** and the sidebar profile badge, and persists after page refresh.
-- [ ] **Replace & Remove Profile Avatar** → Upload a second image to replace the current avatar, then click **`Remove photo`** → Old file is cleaned up, avatar reverts cleanly to initials, and sidebar updates immediately.
-- [ ] **Password Change via 6-Digit Reauthentication OTP** → In **My Profile**, click the password-change trigger (`Verify OTP & Change Password`), check email for the native Supabase **6-Digit OTP Code**, enter the code + new password, and submit → Password updates securely; 60-second resend cooldown works as expected.
-
----
-
-### 2.3 System Admin Portal (`/sys-admin` → `/superadmin`)
-
-- [ ] **Sidebar Navigation Check** → Sign in at `/sys-admin` → Confirm sidebar contains: `Dashboard`, `Platform Users`, `Pending Registrations`, `Announcements`, `System Maintenance`, and `Reports` (with **zero** document management/intake tabs).
-- [ ] **Dashboard Cleanliness** → On **Dashboard** → Confirm there is **no `Export CSV` button** and **no `System Status` card**.
-- [ ] **Interactive Dashboard KPIs & Charts** → Click each of the **5 KPI cards** (`Total Users`, `Active Accounts`, `Pending Registrations`, `Inactive Accounts`, `Announcements`), click slices/items on the **Campus User Distribution** donut chart + 2×2 legend, click bars on **Accounts by Role**, and inspect the **4 Campus Overview cards** → Each interactive element navigates/filters accurately, and each Campus Overview card cleanly shows `CHMSU [Campus]`.
-- [ ] **Platform Users Filters & View Details Modal** → Open **Platform Users**, test status filters (`Active`, `Pending`, `Deactivated`), then click **View Details** on an approved or pending user → Confirm **User Details** modal renders the user's **Profile Picture** and clickable **Front & Back School ID** photos via signed URLs.
-- [ ] **Pending Registrations Plain-Text Role** → Open **Pending Registrations** → Confirm the **`REQUESTED ROLE`** column renders strictly left-aligned plain text (zero oval/pill/badge background or border).
-- [ ] **Announcements Composer & Categories** → Open **Announcements** → Confirm **Publish New Announcement** form is collapsed by default behind **`+ New Announcement`**, existing **Published Announcements** are immediately visible, attaching an optional file (≤ 15 MB) works, and the deprecated **`Calendar`** category is absent (only `General`, `Academic`, `Emergency`, `Event`).
-- [ ] **Reports Log Isolation** → Open **Reports**:
-  - **System Logs** tab → Confirm strictly **4 columns** (`Timestamp`, `Actor / User` with email, plain-text `Log Category`, and human-readable `Action Performed`), **zero document logs**, and **zero `[object Object]`** or raw JSON strings.
-  - **Document Logs** tab → Confirm **3 columns** showing document audit events cleanly isolated from System Logs.
-
----
-
-### 2.4 Campus Admin Portal (`/campus-admin` → `/[campus]/admin`)
-
-- [ ] **Strict 5-Tab Sidebar** → Sign in at `/campus-admin` → Confirm sidebar has strictly **5 tabs**: `Dashboard`, `Campus Users`, `Campus Registrations`, `Campus Announcements`, and `Campus Reports` — with **zero document intake, routing, or tracking features**.
-- [ ] **Campus Users → View Details** → Open **Campus Users**, verify only users from the admin's assigned campus appear, and click **View Details** → Confirm **Profile Picture** and clickable **Front & Back School ID** photos load cleanly for both active and pending campus users.
-- [ ] **Campus Registrations Plain-Text Role** → Open **Campus Registrations** → Confirm **`REQUESTED ROLE`** renders left-aligned plain text with no badge/oval styling.
-- [ ] **Strict Campus Reports Isolation** → Open **Campus Reports** → Confirm logs belong **strictly to the admin's assigned campus** — verify that `superadmin` actions, other Campus Admins' actions, and all document/SLA logs are completely excluded.
-
----
-
-### 2.5 End-to-End Document Workflow (Faculty / Staff ↔ RMO ↔ Institutional Management)
-
-- [ ] **Stage 1 — Faculty / Staff Intake (`/[campus]/faculty`)** → Sign in as `faculty` or `staff` → Open **Send / Register Document** → Verify:
-  - Sender Name & Sender Office are locked to the user's profile.
-  - Destination Campus & Destination Office cascade from the verified CHMSU directory.
-  - Eligible Recipient dropdown excludes the sender (self-assignment is blocked).
-  - Optional file upload accepts valid files up to **15 MB**.
-  - **SLA Target selector is hidden**, info banner explains RMO verification, submitting sets status to **`Pending RMO Verification`** (`due_at = null`, no SLA timer, no `QrSlipModal` popup), and confirmation banner appears.
-- [ ] **Stage 2 — RMO Return & Sender Resubmit (`/[campus]/rmo` ↔ `/[campus]/faculty`)** → Sign in as campus `rmo` → Open **Pending Verification** (verify live badge count matches queue) → Open the submitted document → Click **Return to Sender**, enter required remarks, and confirm → Switch back to the submitting Faculty/Staff (**My Documents → Sent by Me**) → Confirm red **`Returned by RMO`** badge with RMO remarks and **QR Slip** hidden → Click **Edit & Resubmit**, update details/attachment, and resubmit → Confirm document returns to RMO's **Pending Verification** queue.
-- [ ] **Stage 3 — RMO Verify & Dispatch (`/[campus]/rmo`)** → RMO opens the resubmitted document in **Pending Verification** → Click attachment download (5-minute signed URL works) → Optionally adjust Destination Campus/Office/Recipient → Set official **SLA Target** (`1, 2, 3, 5 Days` preset or custom `1–90` days) → Click **Verify & Dispatch** → Confirm status transitions to **`Registered`**, SLA countdown starts, and **`QrSlipModal`** opens immediately with an active printable QR slip.
-- [ ] **Stage 4 — Single-Receive Custody & Forward (`/[campus]/faculty` or `/[campus]/office`)** → Sign in as the receiving `faculty` or `staff` user → Open **My Documents** → Click **Receive Document** once (confirm status becomes **`Received`** and button cannot be triggered a second time on the same handoff) → Confirm ONLY **Forward** and **Return** custody actions appear (**`Mark as Processed`** is completely hidden/blocked for Faculty & Staff) → Use Forward (or the quick **"Route Signed Copy to Campus RMO"** helper) to route the signed document back to the Campus RMO.
-- [ ] **Stage 5 — RMO Finalization & Pickup Lock (`/[campus]/rmo`)** → Sign in as Campus `rmo` → Receive the returned document once → Click **`Mark as Processed`** → Confirm:
-  - Document status locks permanently as **`Completed / Released`** (no further edits, forwards, or returns allowed).
-  - Original Faculty/Staff submitter receives a real-time **ready-for-pickup** notification in `LiveNotificationBell`.
-- [ ] **Stage 6 — Institutional Management Oversight (`/management`)** → Sign in as `management` → Confirm all **6 tabs** (`Overview & Delay Alerts`, `Document Alerts`, `QR Document Tracker`, `Bottlenecks & Reports`, `Document Logs`, `My Profile`) are strictly **read-only** and scoped to the manager's assigned campus:
-  - Unverified `pending_rmo_verification` and `returned_by_rmo` documents are excluded from active routing and overdue SLA metrics.
-  - Looking up an unverified tracking code in **QR Document Tracker** displays **`Pending RMO Verification (QR Slip Inactive)`** (or **`Returned by RMO (QR Slip Inactive)`**) with **zero overdue warnings**.
-  - Clicking **`Run SLA Delay Check`** executes cleanly without error.
-
----
-
-### 2.6 Faculty Live Availability, Student Portal & Public Kiosk
-
-- [ ] **Faculty Live Availability Control (`faculty` role)** → Sign in as `faculty` (`/[campus]/faculty`) → Open **Announcements & Availability** → Confirm **Live Availability Control** (`Available`, `In Class`, `In Meeting`, `On Leave`, `Offline` + note) is visible and updates sync live via Supabase Realtime.
-- [ ] **Non-Faculty Availability Restriction (`staff` & `rmo` roles)** → Sign in as `staff` (`/[campus]/faculty` or `/[campus]/office`) and as `rmo` (`/[campus]/rmo`) → Confirm **Live Availability Control** is completely hidden and neither role appears in **Instructor Locator** or the Public Kiosk.
-- [ ] **Student Portal (`/[campus]/student`)** → Sign in as `student` → Verify:
-  - Sidebar contains **Announcements** and **Instructor Locator** (plus **My Profile** via profile badge / mobile nav).
-  - **Announcements** displays active campus/university announcements with downloadable attachments.
-  - **Instructor Locator** lists strictly active `faculty` members for that campus with live availability statuses.
-  - Students have **zero** document tracking UI and cannot query `/api/documents/lookup` (returns HTTP `403`).
-- [ ] **Public Campus Kiosk (`/[campus]/kiosk` — Logged Out)** → Open `http://localhost:3000/talisay/kiosk` (and test `alijis`, `binalbagan`, `fortune-towne`) in an **Incognito / Private** window → Confirm public/kiosk-enabled announcements, live clock, and live Faculty availability display with **zero** private student data, emails, or document records exposed.
-
----
-
-## Section 3: Negative & Security Edge-Case Checks (What MUST Be Blocked)
-
-Every test below **must fail safely** (redirect, hide control, or return an authorization error):
-
-| # | Security / Negative Test | Expected Blocked Behavior | Pass? |
-| :-: | :--- | :--- | :-: |
-| 1 | **Cross-Campus URL Tampering:** Talisay `campus_admin` visits `/alijis/admin` (or Talisay `rmo` visits `/alijis/rmo`). | Server guard redirects back to user's own campus with `?error=campus_restricted`. | [ ] |
-| 2 | **Admin/Management Route Escalation:** `faculty`, `staff`, or `student` visits `/superadmin` or `/management`. | Redirects immediately to user's default portal with `?error=unauthorized`. | [ ] |
-| 3 | **Non-RMO Finalization Attempt:** `faculty` or `staff` attempts to mark a document as `completed` (`Mark as Processed`). | Button is hidden in UI **and** PostgreSQL trigger `enforce_single_receive_custody_flow` rejects any direct RPC/insert attempt. | [ ] |
-| 4 | **Self-Assignment on Document Intake/Forward:** Sender attempts to select themselves as recipient. | Sender is excluded from `get_eligible_document_recipients` and blocked by DB validation. | [ ] |
-| 5 | **Duplicate Receive Click:** Holder clicks **Receive Document** twice on the same handoff. | Action locks after first receive; DB trigger blocks duplicate `received` transitions on the same custody step. | [ ] |
-| 6 | **Custody Action on Unverified Document:** Any user attempts to receive, forward, or process a `pending_rmo_verification` or `returned_by_rmo` document. | Blocked in UI and rejected by PostgreSQL trigger until RMO executes `verify_and_dispatch_document`. | [ ] |
-| 7 | **Student Calling Document Lookup API:** Logged-in `student` sends `POST /api/documents/lookup` with a valid tracking code. | API returns HTTP `403` (`"Invalid document. You are not authorized to scan or view this document."`). | [ ] |
-| 8 | **Public Kiosk Data Privacy (RA 10173):** Unauthenticated user inspects `/[campus]/kiosk` DOM & Network responses. | Only `is_public = true` active announcements and `public_faculty_availability` rows are returned; zero private documents, IDs, or student PII leak. | [ ] |
-
----
-
-## Section 4: Global UI/UX Standards Audit
-
-Verify these visual standards across every portal you visit:
-
-- [ ] **Zero Oval/Pill Badges (`rounded-full`) on Text/Buttons** → Confirm no role labels, status badges, category tags, or buttons use `rounded-full` oval styling. (`rounded-full` is allowed **ONLY** on circular profile avatars, the CHMSU circular seal, and tiny 10px chart legend / timeline indicator dots.)
-- [ ] **Standardized Sidebar Branding & Toggle** → Confirm every portal sidebar displays **`SmartCampus CHMSU`** as the brand title and a **rounded-square bordered outline** (`rounded-lg border border-white/25`) around the 3-line (`Menu`) sidebar collapse toggle.
-- [ ] **Table Alignment & Plain-Text Formatting** → Confirm table column headers are left-aligned to match cell text, roles (`REQUESTED ROLE`, `ROLE`) and log categories render as clean plain text, and **zero `[object Object]`**, `undefined`, or raw JSON strings appear anywhere.
-- [ ] **Responsive Layout Check** → Resize browser to mobile width (~390px) and desktop width (≥1280px) → Confirm no horizontal overflow, readable tables/cards, and working mobile sidebar drawer.
-
----
-
-## Section 5: Issue Reporting Template for Teammate
-
-If any checklist item fails, copy and paste this template in team chat or GitHub Issues so it can be reproduced and fixed immediately:
-
-```markdown
-### Bug Report — SmartCampus CHMSU QA
-- **Role / Account Used:** (e.g., Faculty — Talisay / email)
-- **URL / Tab:** (e.g., `/talisay/faculty` → `My Documents`)
-- **Checklist Item Failed:** (e.g., Section 2.5 — Stage 2 Return & Resubmit)
-- **Steps to Reproduce:**
-  1. 
-  2. 
-  3. 
-- **Expected Result:** 
-- **Actual Result:** 
-- **Console / Network Error Screenshot or Log:** (Attach screenshot or paste exact error message)
+```powershell
+git pull origin main
+npm install
+npm run dev
 ```
+
+If you encounter stale Turbopack/Next.js build artifacts after pulling major route or component changes, clear `.next` and restart:
+
+```powershell
+Remove-Item -Recurse -Force .next
+npm run dev
+```
+
+- [ ] **Git Sync:** `git log -1 --oneline` matches `93fc58f` (or newer) on `main`.
+- [ ] **Environment Config:** Local `.env.local` is configured with `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY` pointing to the shared Supabase project *(never commit or share secret keys or real account passwords)*.
+- [ ] **Dev Server Health:** `http://localhost:3000` loads cleanly with zero uncaught console errors or React hydration warnings.
+
+### 1.2 Recommended Multi-Window Testing Setup (Supabase Realtime)
+To verify live **Supabase Realtime** (`useSupabaseRealtime`) updates without manual refreshes:
+- **Window A (Normal Browser):** Sign in as **Sender / Faculty / Staff** (e.g., Fortune Towne Staff) or **Campus / System Admin**.
+- **Window B (Incognito / Second Browser Profile):** Sign in as **RMO** (Campus RMO or Central RMO), **Receiving Faculty/Staff**, or open **Student Portal** / **Public Campus Kiosk** (`/[campus]/kiosk`).
+
+### 1.3 Active Roles, Entry URLs & Campus Scope
+
+| Role (`profiles.role`) | Tier / Label | Login Entry | Portal Route | Campus Scope |
+| :--- | :--- | :--- | :--- | :--- |
+| `superadmin` | System Admin | `/sys-admin` | `/superadmin` | All 4 Campuses (University-Wide) |
+| `campus_admin` | Campus Admin | `/campus-admin` | `/[campus]/admin` | Assigned Campus Only |
+| `rmo` (`rmo_scope = 'central'`) | Central RMO | `/login/talisay` | `/talisay/rmo` | Talisay Same-Campus + All Cross-Campus Docs + 4-Campus Oversight |
+| `rmo` (`rmo_scope = 'campus'`) | Campus RMO | `/login/[campus]` | `/[campus]/rmo` | Assigned Campus Same-Campus Docs & Local Oversight |
+| `faculty` | Faculty | `/login/[campus]` | `/[campus]/faculty` | Assigned Campus + Live Kiosk Availability |
+| `staff` | Staff | `/login/[campus]` | `/[campus]/staff` | Assigned Campus (Document Workflow & Announcements) |
+| `student` | Student | `/login/[campus]` | `/[campus]/student` | Assigned Campus (Announcements & Instructors) |
+| *Public (Logged Out)* | Public Campus Kiosk | *None required* | `/[campus]/kiosk` | Selected Campus (`talisay`, `alijis`, `binalbagan`, `fortune-towne`) |
+
+---
+
+## 2. Global UI, Navigation & Design System Checklist
+
+### 2.1 Exact Sidebar Navigation Menus & Top Profile Card
+Verify across all authenticated portals that **zero labels truncate**, **zero numeric count badges appear next to `Dashboard`**, and the top clickable **User Profile Card** displays the user's **profile picture (or initials avatar) directly beside their Full Name and Email**:
+
+- [ ] **Student (`/[campus]/student`):** `Announcements`, `Instructors`
+- [ ] **Staff (`/[campus]/staff`):** `Dashboard`, `My Documents`, `Announcements`, `Records`
+- [ ] **Faculty (`/[campus]/faculty`):** `Dashboard`, `My Documents`, `Announcements`, `Availability Status`, `Records`
+- [ ] **RMO (`/[campus]/rmo`):** `Dashboard` *(no count badge)*, `Document Verification`, `My Documents`, `Track Document`, `Announcements`, `Records`, `Reports`
+- [ ] **Campus Admin (`/[campus]/admin`):** `Dashboard`, `Platform Users`, `Registrations`, `Announcements`, `Records`, `Reports`
+- [ ] **System Admin (`/superadmin`):** `Dashboard`, `Platform Users`, `Registrations`, `Announcements`, `System Settings`, `Records`, `Reports`
+- [ ] **Public Kiosk (`/[campus]/kiosk`):** 3-item top navbar (`Announcements`, `University Calendar & Events`, `Instructor Availability`) with **no bottom privacy footer**.
+
+### 2.2 Strict Plain-Text & Zero-Oval Standards
+- [ ] **Zero `rounded-full` Ovals:** Confirm no text labels, status indicators, roles, categories, filter buttons, or School IDs use `rounded-full` ovals (only circular profile avatars and the CHMSU seal may be circular).
+- [ ] **Plain-Text Statuses, Roles & School IDs:** In `Platform Users`, `User Details` modal, `Registrations`, `Records` (`User Records` & `Document Records`), and `Document Alerts`, statuses render in crisp left-aligned semantic text color only (e.g., emerald for `Active`/`Completed`, amber for `Pending`, red for `Delayed`/`Deactivated`/`Rejected`) with **zero background fill, border, or box**.
+- [ ] **Sidebar Collapse Toggle:** Every authenticated portal displays **SmartCampus CHMSU** branding and a clean bordered collapse toggle button.
+
+### 2.3 Strict Route Isolation (`staff` vs. `faculty` & Campus Boundaries)
+- [ ] **Staff Isolation:** Logged in as `staff`, portal resolves strictly to `/[campus]/staff`. Manually visiting `/[campus]/faculty` redirects immediately to `/[campus]/staff`.
+- [ ] **Faculty Isolation:** Logged in as `faculty`, portal resolves strictly to `/[campus]/faculty`. Manually visiting `/[campus]/staff` redirects immediately to `/[campus]/faculty`.
+- [ ] **Cross-Campus Guard:** Visiting another campus's portal URL as a campus-bound user (e.g., Fortune Towne `campus_admin` visiting `/alijis/admin`) redirects back to the user's assigned campus.
+- [ ] **Role Escalation Guard:** `student`, `staff`, or `faculty` visiting `/superadmin` or `/[campus]/admin` redirects immediately to their default portal.
+
+---
+
+## 3. Step-by-Step Functional Test Scenarios & Checklists
+
+### Test 1 — Account Registration, Cascading Dropdowns & Approval Flow
+- **Steps:**
+  1. Open `/register` and create a **Student** account → proceed to `/register/complete`. Confirm **College / Department → Program** cascades by selected campus.
+  2. Repeat for a **Staff**, **Faculty**, or **RMO** account → confirm **Office Category → Office** cascades by selected campus (no College/Program fields).
+  3. Upload **Front & Back School ID** photos (JPG/PNG/WebP ≤ 5 MB) and submit → verify redirect to `/pending-approval`.
+  4. Sign in as **Campus Admin** or **System Admin** → open **Registrations**. Verify the 6 columns in exact order: `School ID`, `Full Name` *(bold name + Office/Dept underneath)*, `Campus`, `Role`, `Submitted`, `Action`.
+  5. Click **View ID & Details** → verify **Role** and **School ID** render as crisp plain text (no boxed/oval pills), Front & Back ID photos zoom on click, and test **Return**, **Reject**, and **Activate Account**.
+- **Expected Result:** Cascading dropdowns match campus directory; Front/Back IDs load via signed URLs; returned applicants can edit and resubmit; activated accounts sign straight into their assigned portal.
+- **Result:** `[ ] Pass` &nbsp;&nbsp; `[ ] Fail`
+
+---
+
+### Test 2 — End-to-End Tiered RMO Document Lifecycle (Same-Campus & Cross-Campus)
+- **Steps:**
+  1. **Submission (`My Documents → + Register Document`):** As Staff or Faculty, choose a destination campus & office. Open **`ASSIGN RECIPIENT (OPTIONAL)`** and confirm each option shows **Recipient Name ONLY** (e.g., `Angela Oñate` — zero office or role suffix; default option is `Unassigned (Office Queue)`). Submit with an optional attachment (≤ 15 MB).
+  2. **Pre-Verification Hold:** Confirm the document appears in the sender's **`My Documents → Pending Verification`** and that the intended recipient receives **no premature notification**.
+  3. **Tiered RMO Routing:**
+     - Submit a **Same-Campus** document (e.g., Fortune Towne → Fortune Towne) → confirm it appears in **Fortune Towne Campus RMO → `Document Verification`**.
+     - Submit a **Cross-Campus** document (e.g., Fortune Towne → Talisay) → confirm it appears in **Talisay Central RMO → `Document Verification`**.
+  4. **Return & Resubmit / Verify & Dispatch:**
+     - Click **`Return to Sender`** with remarks → confirm sender sees the remarks, edits, and resubmits cleanly.
+     - Click **`Verify & Dispatch`** → set official SLA Target (days) → confirm status becomes active, SLA deadline starts, QR Routing Slip activates, and recipient receives a live notification.
+  5. **Single-Receive Custody & Sender Closing:**
+     - Sign in as the **Recipient** → open `My Documents → Incoming / Assigned to Me` → click **`Receive Document`** once (verify duplicate receive is blocked) → confirm ONLY **`Forward`** and **`Return`** appear.
+     - Forward the signed document back to the **Original Sender**.
+     - Sign in as the **Original Sender** → click **`Receive Document`** → click **`Completed`**.
+  6. **Records Lock & Separation:**
+     - Confirm the completed document immediately **disappears from `My Documents`** across Staff, Faculty, and RMO and **appears in `Records`**.
+     - Confirm RMO **`My Documents`** has strictly 3 active tabs (`Incoming / Assigned to Me`, `In Progress`, `Sent by Me`), **no `Processed Records` tab**, and shows ONLY active documents where the RMO is sender or directly assigned recipient (never documents the RMO only verified).
+     - Open **`Records`** and click **`View Record`** → confirm **`FROM (SENDER)`** shows Sender Name over Office + Campus, **`TO (RECIPIENT)`** shows the **actual Recipient Name** (not `Office Queue`) over Destination Office + Campus, and the vertical **Routing History** timeline is clean and readable.
+- **Expected Result:** Full pre-verification, tiered Campus vs. Central RMO routing, single-receive custody, sender-controlled closing, and clean separation between `My Documents` (active) and `Records` (archived).
+- **Result:** `[ ] Pass` &nbsp;&nbsp; `[ ] Fail`
+
+---
+
+### Test 3 — Printable QR Routing Slip & 1-Page Print Isolation
+- **Steps:**
+  1. Open **`Records`** (or `My Documents`) on a completed cross-campus document (e.g., Fortune Towne → Talisay HRMO) and click **`QR Slip`** (or `View / Print QR Slip`).
+  2. Inspect **`ORIGIN`** and **`DESTINATION`** on the slip.
+  3. Click **`Print Slip`** to open the browser Print Preview.
+- **Expected Result:**
+  - `ORIGIN` displays the origin campus and sender office.
+  - `DESTINATION` displays the true target destination campus and office (never reverting to the sender's campus/office after completion).
+  - Print Preview renders **1 clean sheet of paper** containing ONLY the Official Document Routing Slip (CHMSU header, priority tag, QR code, Tracking Code, metadata, and RA 10173 notice) with **zero background Records table, sidebar, or modal buttons**.
+- **Result:** `[ ] Pass` &nbsp;&nbsp; `[ ] Fail`
+
+---
+
+### Test 4 — Faculty Availability Status & Recipient Dropdown Decoupling
+- **Steps:**
+  1. Sign in as **Faculty** → open **`Availability Status`**.
+  2. Inspect the **`ROOM / OFFICE LOCATION`** field → confirm it is **locked / read-only** (synced from the verified CHMSU profile) with the decoupling helper note underneath.
+  3. Cycle through **`Available`**, **`In Class`**, **`In Meeting`**, **`On Leave`**, and **`Offline`**, add a consultation note, toggle **`Display my live status on the Public Campus Kiosk`**, and click **`Save Availability Details`**.
+  4. Verify live status updates on **Student → `Instructors`** and **Public Kiosk → `Instructor Availability`**.
+  5. In another window, open **`My Documents → + Register Document`**, select the faculty member's campus and verified office, and open **`ASSIGN RECIPIENT (OPTIONAL)`**.
+- **Expected Result:** `ROOM / OFFICE LOCATION` cannot be overwritten; live status syncs to Student & Kiosk; the faculty member **remains selectable in the recipient dropdown** regardless of whether their status is `Available`, `In Class`, `In Meeting`, `On Leave`, or `Offline`.
+- **Result:** `[ ] Pass` &nbsp;&nbsp; `[ ] Fail`
+
+---
+
+### Test 5 — Unified Announcements Across All Portals
+- **Steps:**
+  1. Open **`Announcements`** across **Student**, **Staff**, **Faculty**, **RMO**, **Campus Admin**, **System Admin**, and **Public Kiosk**.
+  2. Confirm every view includes a **`Search announcements...`** input bar and 6 crisp rectangular (`rounded-lg`) category filter buttons in exact order: **`All`**, **`General`**, **`Academic`**, **`Emergency`**, **`Event`**, **`Advisory`**.
+  3. Click **`+ New Announcement`** → confirm **`Advisory`** is selectable in the **Category** dropdown. Publish an announcement with an image or PDF attachment.
+  4. Verify both **University-Wide** and **Campus** announcements appear in **`All Announcements`**, and confirm image previews (with lightbox zoom) and PDF/file download cards render cleanly across every portal.
+- **Expected Result:** Search, all 6 category filters (including `Advisory`), University-Wide visibility, and attachments work identically across all portals and the Public Kiosk.
+- **Result:** `[ ] Pass` &nbsp;&nbsp; `[ ] Fail`
+
+---
+
+### Test 6 — RMO Oversight (`Dashboard`, `Track Document`, `Reports`)
+- **Steps:**
+  1. **`Dashboard`:** Verify live KPI cards, Campus filter dropdown (Central RMO only), **`Run SLA Delay Check`** button, and **Active SLA Delay Alerts** table.
+  2. **`Track Document → Document Alerts`:** Confirm the table lists **ONLY delayed / overdue active documents** (zero completed or on-time documents, no redundant `Overdue Only` button), renders `STATUS` as plain red text (`Delayed` / `Overdue`), and opens the readable **`Trail`** modal (Header, `FROM`/`TO` cards, vertical `Routing History`).
+  3. **`Track Document → QR Document Tracker`:** Test both manual Tracking Code lookup and webcam QR scanner (verifying camera releases cleanly when closed).
+  4. **`Reports → Document Logs`:** Inspect logged actions (`Document Marked as Processed`, `Document Completed`, `Document Received`, `Document Forwarded`, `Verified & Dispatched by RMO`).
+- **Expected Result:** Every user-performed document action displays the **actual user's Full Name + Email** (even across campuses), while **`System`** appears **ONLY** for automated `SLA Delay Flagged` events.
+- **Result:** `[ ] Pass` &nbsp;&nbsp; `[ ] Fail`
+
+---
+
+### Test 7 — Campus Admin & System Admin Portals
+- **Steps:**
+  1. **`Platform Users`:** Verify strictly 7 columns in order: `User` *(bold Full Name + muted plain-text School ID underneath)*, `Email`, `Office / Department`, `Role`, `Campus`, `Status` *(plain semantic colored text)*, `Manage` (`View Details`).
+  2. **`View Details` Modal:** Open from both `Platform Users` and `Records → User Records` → confirm **Campus is properly populated** (never blank), zero oval/boxed pills on Role/Status/School ID, and Front/Back School ID photos load cleanly.
+  3. **`Records`:** Test both **`User Records`** and **`Document Records`** sub-tabs (strictly campus-scoped for Campus Admin; 4-campus filterable for System Admin) and open **`View Record`** to verify the readable Document Record modal.
+  4. **`Reports`:** Verify **`System Logs`** and **`Document Logs`** tabs and CSV export.
+  5. **`System Settings` (System Admin only):** Toggle **Maintenance Mode** on and off and confirm non-superadmin routes show `/maintenance` while active.
+- **Expected Result:** All tables, modals, campus scoping, logs, and Maintenance Mode operate cleanly with zero layout or data-leak bugs.
+- **Result:** `[ ] Pass` &nbsp;&nbsp; `[ ] Fail`
+
+---
+
+### Test 8 — Supabase Realtime & Profile Management
+- **Steps:**
+  1. With two browser windows open side-by-side, perform each live action in Window A and observe Window B **without refreshing**:
+     - Publish a new announcement.
+     - Toggle Faculty `Availability Status`.
+     - Verify, forward, or complete a document.
+  2. Verify **`LiveNotificationBell`** updates in real time with unread count and clickable notification items.
+  3. Click the **top sidebar User Profile Card** to open **`My Profile`**:
+     - Upload or replace the profile avatar photo → confirm the **sidebar profile avatar updates immediately** without reloading.
+     - Verify the **6-digit OTP password change** flow is accessible and triggers cleanly.
+- **Expected Result:** Real-time changes propagate live across sessions; sidebar avatar syncs immediately; OTP password reset flow works cleanly.
+- **Result:** `[ ] Pass` &nbsp;&nbsp; `[ ] Fail`
+
+---
+
+### Quick Security & Negative Edge-Case Checks
+
+| # | Test Case | Expected Blocked Behavior | Pass |
+| :---: | :--- | :--- | :---: |
+| 1 | Logged-out user visits `/talisay/rmo`, `/talisay/staff`, or `/superadmin` | Redirected to login; zero private data exposed | `[ ]` |
+| 2 | Student calls `POST /api/documents/lookup` | Returns HTTP `403` Unauthorized | `[ ]` |
+| 3 | Sender tries to assign themselves in `ASSIGN RECIPIENT` | Self is excluded by `get_eligible_document_recipients` | `[ ]` |
+| 4 | Recipient clicks `Receive Document` twice on same handoff | Blocked in UI and enforced by PostgreSQL trigger | `[ ]` |
+| 5 | Public Kiosk (`/[campus]/kiosk`) inspected in Incognito | Only public announcements & opted-in faculty availability shown; zero PII or document data | `[ ]` |
+
+---
+
+## 4. Printable QA Sign-Off & Issue Log Sheet
+
+### 4.1 QA Sign-Off
+
+| Field | Entry |
+| :--- | :--- |
+| **Tester Name** | ________________________________________________ |
+| **Date Tested** | ________________________________________________ |
+| **Environment** | `[ ] Localhost (npm run dev)` &nbsp;&nbsp; `[ ] Staging / Vercel Preview` &nbsp;&nbsp; `[ ] Production` |
+| **Browser(s) Used** | ________________________________________________ |
+| **Overall QA Status** | `[ ] PASS — Ready for Deployment` &nbsp;&nbsp; `[ ] NEEDS FIXES — See Issue Log Below` |
+
+### 4.2 Issue Log Table
+
+| Issue # | Role / Portal | URL | Steps to Reproduce | Expected vs. Actual | Severity (`Low` / `Med` / `High` / `Blocker`) |
+| :---: | :--- | :--- | :--- | :--- | :---: |
+| 1 | | | | | |
+| 2 | | | | | |
+| 3 | | | | | |
+| 4 | | | | | |
+| 5 | | | | | |
