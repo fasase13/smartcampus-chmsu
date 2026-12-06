@@ -8,7 +8,6 @@ import {
   Building2,
   CheckCircle2,
   Clock,
-  CreditCard,
   Download,
   Edit3,
   Eye,
@@ -38,6 +37,7 @@ import {
 } from "@/lib/announcementAttachments";
 import AnnouncementAttachmentPicker from "@/components/AnnouncementAttachmentPicker";
 import AnnouncementAttachment from "@/components/AnnouncementAttachment";
+import AnnouncementFilterBar from "@/components/AnnouncementFilterBar";
 import {
   formatAuditActionLabel,
   formatAuditDetailSummary,
@@ -56,6 +56,7 @@ import {
   ROLE_LABELS,
   ROLES,
   getCampusAdminTitle,
+  formatUserOfficeOrDepartment,
   getUserAccountStatus,
   normalizeAnnouncementCategory,
 } from "@/lib/constants";
@@ -166,6 +167,9 @@ export default function CampusAdminPortalClient({
   const [auditLogs, setAuditLogs] = useState(initialAuditLogs);
   const [documentLogs, setDocumentLogs] = useState(initialDocumentLogs);
   const [announcementSubTab, setAnnouncementSubTab] = useState("all");
+  const [announcementSearch, setAnnouncementSearch] = useState("");
+  const [announcementCategoryFilter, setAnnouncementCategoryFilter] =
+    useState("all");
   const [reportSubTab, setReportSubTab] = useState("system");
   const [docLogSearch, setDocLogSearch] = useState("");
 
@@ -1123,12 +1127,13 @@ export default function CampusAdminPortalClient({
                   </div>
                 ) : (
                   <div className="overflow-x-auto">
-                    <table className="w-full min-w-[700px] border-collapse text-left text-sm">
+                    <table className="w-full min-w-[820px] border-collapse text-left text-sm">
                       <thead>
                         <tr className="border-b border-chmsu-border bg-chmsu-canvas text-xs font-semibold uppercase tracking-wide text-slate-600">
                           <th className="px-5 py-3">School ID</th>
-                          <th className="px-4 py-3">Applicant</th>
-                          <th className="px-4 py-3">Requested Role</th>
+                          <th className="px-4 py-3">Full Name</th>
+                          <th className="px-4 py-3">Campus</th>
+                          <th className="px-4 py-3">Role</th>
                           <th className="px-4 py-3">Submitted</th>
                           <th className="px-5 py-3 text-left">Action</th>
                         </tr>
@@ -1136,37 +1141,32 @@ export default function CampusAdminPortalClient({
                       <tbody className="divide-y divide-chmsu-border">
                         {pendingRegistrations.map((u) => (
                           <tr key={u.id} className="hover:bg-chmsu-canvas/60">
-                            <td className="px-5 py-3.5">
-                              <span className="inline-flex items-center gap-1.5 rounded-lg border border-chmsu-border bg-chmsu-canvas px-2.5 py-1 font-mono text-xs font-bold tracking-widest text-chmsu-forest">
-                                <CreditCard className="h-3.5 w-3.5 text-chmsu-green" />
-                                {u.employee_or_student_id ?? "—"}
-                              </span>
+                            <td className="px-5 py-3.5 align-top font-mono text-xs font-semibold text-slate-800">
+                              {u.employee_or_student_id || "—"}
                             </td>
-                            <td className="px-4 py-3.5">
+                            <td className="px-4 py-3.5 align-top">
                               <p className="font-semibold text-slate-900">
                                 {u.full_name}
                               </p>
                               <p className="text-xs text-slate-500">
-                                {u.department || "No department"}
-                                {u.program_or_course
-                                  ? ` • ${u.program_or_course}`
-                                  : u.office_location
-                                    ? ` • ${u.office_location}`
-                                    : ""}
+                                {formatUserOfficeOrDepartment(u, true)}
                               </p>
                             </td>
-                            <td className="px-4 py-3.5 text-left text-sm font-medium text-slate-700">
+                            <td className="px-4 py-3.5 align-top text-xs font-medium text-slate-700">
+                              {campus.name}
+                            </td>
+                            <td className="px-4 py-3.5 align-top text-left text-xs font-medium text-slate-700">
                               {ROLE_LABELS[u.requested_role ?? "student"] ??
                                 "Student"}
                             </td>
-                            <td className="px-4 py-3.5 text-xs text-slate-500 tabular-nums">
+                            <td className="px-4 py-3.5 align-top text-xs text-slate-500 tabular-nums">
                               {formatDateTime(u.created_at)}
                             </td>
-                            <td className="px-5 py-3.5 text-left">
+                            <td className="px-5 py-3.5 align-top text-left">
                               <button
                                 type="button"
                                 onClick={() => setReviewUser(u)}
-                                className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-xl bg-chmsu-forest px-3.5 py-2 text-xs font-semibold text-white hover:bg-chmsu-green"
+                                className="inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg bg-chmsu-forest px-3.5 py-2 text-xs font-semibold text-white hover:bg-chmsu-green"
                               >
                                 <Eye className="h-3.5 w-3.5" />
                                 View ID &amp; Details
@@ -1449,18 +1449,47 @@ export default function CampusAdminPortalClient({
                 })}
               </div>
 
+              {/* Search & Category Filter Bar */}
+              <AnnouncementFilterBar
+                searchQuery={announcementSearch}
+                onSearchChange={setAnnouncementSearch}
+                category={announcementCategoryFilter}
+                onCategoryChange={setAnnouncementCategoryFilter}
+              />
+
               <div className="space-y-3">
                 {(() => {
-                  const displayedAnnouncements =
+                  const q = announcementSearch.trim().toLowerCase();
+                  const displayedAnnouncements = (
                     announcementSubTab === "mine"
                       ? announcements.filter((a) => a.author_id === profile.id)
-                      : announcements;
+                      : announcements
+                  ).filter((a) => {
+                    if (
+                      announcementCategoryFilter !== "all" &&
+                      (a.category || "general") !== announcementCategoryFilter
+                    ) {
+                      return false;
+                    }
+                    if (
+                      q &&
+                      !a.title?.toLowerCase().includes(q) &&
+                      !a.body?.toLowerCase().includes(q) &&
+                      !a.author?.full_name?.toLowerCase().includes(q)
+                    ) {
+                      return false;
+                    }
+                    return true;
+                  });
                   if (displayedAnnouncements.length === 0) {
                     return (
                       <div className="rounded-2xl border border-chmsu-border bg-white p-8 text-center text-sm text-slate-500">
-                        {announcementSubTab === "mine"
-                          ? "You have not published any announcements yet."
-                          : `No active announcements found for CHMSU ${campus.name}.`}
+                        {announcementSearch ||
+                        announcementCategoryFilter !== "all"
+                          ? "No announcements match your search or category filter."
+                          : announcementSubTab === "mine"
+                            ? "You have not published any announcements yet."
+                            : `No active announcements found for CHMSU ${campus.name}.`}
                       </div>
                     );
                   }
@@ -1638,13 +1667,16 @@ export default function CampusAdminPortalClient({
 
               <div className="overflow-hidden rounded-2xl border border-chmsu-border bg-white">
                 <div className="overflow-x-auto">
-                  <table className="w-full min-w-[700px] border-collapse text-left text-sm">
+                  <table className="w-full min-w-[960px] border-collapse text-left text-sm">
                     <thead>
                       <tr className="border-b border-chmsu-border bg-chmsu-canvas text-xs font-semibold uppercase tracking-wide text-slate-600">
                         <th className="px-5 py-3">User</th>
+                        <th className="px-4 py-3">Email</th>
+                        <th className="px-4 py-3">Office / Department</th>
                         <th className="px-4 py-3">Role</th>
+                        <th className="px-4 py-3">Campus</th>
                         <th className="px-4 py-3">Status</th>
-                        <th className="px-5 py-3 text-left">Action</th>
+                        <th className="px-5 py-3 text-left">Manage</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-chmsu-border">
@@ -1657,40 +1689,39 @@ export default function CampusAdminPortalClient({
                               accountStatus.key === "deactivated" ||
                                 accountStatus.key === "rejected"
                                 ? "bg-slate-50 opacity-65"
-                                : ""
+                                : "hover:bg-chmsu-canvas/60"
                             }
                           >
-                            <td className="px-5 py-3">
+                            <td className="px-5 py-3 align-top">
                               <p className="font-semibold text-slate-900">
                                 {u.full_name}
                               </p>
-                              <p className="text-xs text-slate-500">
-                                {u.employee_or_student_id ? (
-                                  <span className="mr-1.5 font-mono font-semibold text-chmsu-forest">
-                                    ID {u.employee_or_student_id}
-                                  </span>
-                                ) : null}
-                                {u.email}
-                                {u.department ? ` • ${u.department}` : ""}
+                              <p className="font-mono text-xs text-slate-500">
+                                {u.employee_or_student_id || "—"}
                               </p>
                             </td>
-                            <td className="px-4 py-3 text-left">
-                              <span className="text-xs font-semibold text-slate-700">
-                                {ROLE_LABELS[u.role] ?? u.role}
-                              </span>
+                            <td className="px-4 py-3 align-top text-xs text-slate-700">
+                              {u.email || "—"}
                             </td>
-                            <td className="px-4 py-3">
-                              <span
-                                className={`rounded-md px-2.5 py-0.5 text-xs font-semibold ${accountStatus.badgeClass}`}
-                              >
+                            <td className="px-4 py-3 align-top text-xs text-slate-700">
+                              {formatUserOfficeOrDepartment(u)}
+                            </td>
+                            <td className="px-4 py-3 align-top text-left text-xs font-medium text-slate-700">
+                              {ROLE_LABELS[u.role] ?? u.role}
+                            </td>
+                            <td className="px-4 py-3 align-top text-xs font-medium text-slate-700">
+                              {campus.name}
+                            </td>
+                            <td className="px-4 py-3 align-top text-xs">
+                              <span className={accountStatus.textClass}>
                                 {accountStatus.label}
                               </span>
                             </td>
-                            <td className="px-5 py-3 text-left">
+                            <td className="px-5 py-3 align-top text-left">
                               <button
                                 type="button"
                                 onClick={() => setSelectedUser(u)}
-                                className="whitespace-nowrap rounded-lg border border-chmsu-border bg-white px-3 py-1.5 text-xs font-semibold text-chmsu-forest transition hover:border-chmsu-green"
+                                className="cursor-pointer whitespace-nowrap rounded-lg border border-chmsu-border bg-white px-3 py-1.5 text-xs font-semibold text-chmsu-forest transition hover:border-chmsu-green"
                               >
                                 View Details
                               </button>
@@ -1864,11 +1895,22 @@ export default function CampusAdminPortalClient({
                                   </td>
                                   <td className="px-4 py-3 text-xs">
                                     <p className="font-semibold text-slate-900">
-                                      {log.actor?.full_name || "System"}
+                                      {log.actor?.full_name ||
+                                        log.metadata?.full_name ||
+                                        (String(log.action || "")
+                                          .toLowerCase()
+                                          .includes("delay") ||
+                                        String(log.action || "")
+                                          .toLowerCase()
+                                          .includes("sla")
+                                          ? "System"
+                                          : "Authorized User")}
                                     </p>
-                                    {log.actor?.email && (
+                                    {(log.actor?.email ||
+                                      log.metadata?.email) && (
                                       <p className="text-[11px] text-slate-500">
-                                        {log.actor.email}
+                                        {log.actor?.email ||
+                                          log.metadata?.email}
                                       </p>
                                     )}
                                   </td>

@@ -88,9 +88,8 @@ export default function FacultyPortalClient({
   const [availabilityStatus, setAvailabilityStatus] = useState(
     profile.availability_status ?? "offline"
   );
-  const [officeLocation, setOfficeLocation] = useState(
-    profile.office_location ?? ""
-  );
+  const verifiedOfficeLocation =
+    profile.office_location || profile.department || "—";
   const [availabilityNote, setAvailabilityNote] = useState(
     profile.availability_note ?? ""
   );
@@ -193,11 +192,6 @@ export default function FacultyPortalClient({
     setAvailFeedback(null);
 
     const nextStatus = overrides.availability_status ?? availabilityStatus;
-    const nextOffice = (
-      overrides.office_location !== undefined
-        ? overrides.office_location
-        : officeLocation
-    ).trim();
     const nextNote = (
       overrides.availability_note !== undefined
         ? overrides.availability_note
@@ -214,7 +208,6 @@ export default function FacultyPortalClient({
         .from("profiles")
         .update({
           availability_status: nextStatus,
-          office_location: nextOffice || null,
           availability_note: nextNote || null,
           show_on_kiosk: nextKiosk,
           availability_updated_at: new Date().toISOString(),
@@ -227,7 +220,6 @@ export default function FacultyPortalClient({
       }
 
       setAvailabilityStatus(nextStatus);
-      setOfficeLocation(nextOffice);
       setAvailabilityNote(nextNote);
       setShowOnKiosk(nextKiosk);
 
@@ -395,7 +387,9 @@ export default function FacultyPortalClient({
                     Live Status: {currentStatusMeta.label}
                   </span>
                   <span className="text-xs text-slate-600">
-                    {officeLocation || "No room/office set"}
+                    {verifiedOfficeLocation !== "—"
+                      ? verifiedOfficeLocation
+                      : "No room/office set"}
                     {availabilityNote ? ` • ${availabilityNote}` : ""}
                   </span>
                 </div>
@@ -725,12 +719,17 @@ export default function FacultyPortalClient({
                       <input
                         id="faculty_avail_office"
                         type="text"
-                        value={officeLocation}
-                        onChange={(e) => setOfficeLocation(e.target.value)}
-                        placeholder="e.g., CCS Faculty Room 204"
-                        className="w-full rounded-lg border border-chmsu-border bg-white py-2 pl-9 pr-3 text-sm text-slate-900 outline-none focus:border-chmsu-green"
+                        value={verifiedOfficeLocation}
+                        readOnly
+                        disabled
+                        className="w-full cursor-not-allowed rounded-lg border border-chmsu-border bg-slate-50 py-2 pl-9 pr-3 text-sm font-medium text-slate-600 outline-none"
                       />
                     </div>
+                    <p className="mt-1 text-xs text-slate-500">
+                      Synced from your verified CHMSU profile. Availability
+                      status is for student consultation info only and does not
+                      affect document routing.
+                    </p>
                   </div>
 
                   <div>

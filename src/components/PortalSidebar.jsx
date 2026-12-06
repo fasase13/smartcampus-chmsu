@@ -308,17 +308,37 @@ export default function PortalSidebar({
                   : "border border-white/10 bg-white/10 hover:bg-white/15"
                 }`}
             >
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-semibold text-white">
-                    {profile?.full_name}
-                  </p>
-                  <p className="truncate text-xs text-white/70">
-                    {profile?.email}
-                  </p>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex min-w-0 flex-1 items-center gap-3">
+                  <div
+                    className={`flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full text-xs font-bold ${
+                      isProfileActive
+                        ? "bg-white text-[#143D29] ring-2 ring-[#FACC15]"
+                        : "border border-white/20 bg-white/15 text-[#FACC15]"
+                    }`}
+                  >
+                    {avatarUrl ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={avatarUrl}
+                        alt={profile?.full_name || "Profile photo"}
+                        className="h-full w-full rounded-full object-cover"
+                      />
+                    ) : (
+                      initials
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-semibold text-white">
+                      {profile?.full_name}
+                    </p>
+                    <p className="truncate text-xs text-white/70">
+                      {profile?.email}
+                    </p>
+                  </div>
                 </div>
                 <ChevronRight
-                  className={`mt-0.5 h-4 w-4 shrink-0 transition ${isProfileActive
+                  className={`h-4 w-4 shrink-0 transition ${isProfileActive
                       ? "text-[#FACC15]"
                       : "text-white/50 group-hover:translate-x-0.5 group-hover:text-white"
                     }`}

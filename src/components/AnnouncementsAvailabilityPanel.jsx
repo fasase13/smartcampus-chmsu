@@ -36,6 +36,7 @@ import {
 } from "@/lib/announcementAttachments";
 import AnnouncementAttachmentPicker from "@/components/AnnouncementAttachmentPicker";
 import AnnouncementAttachment from "@/components/AnnouncementAttachment";
+import AnnouncementFilterBar from "@/components/AnnouncementFilterBar";
 
 function toLocalDateTimeInput(isoString) {
   if (!isoString) return "";
@@ -78,6 +79,9 @@ export default function AnnouncementsAvailabilityPanel({
     showAllAnnouncementsTab ? "all" : "mine"
   );
   const [feedCampusFilter, setFeedCampusFilter] = useState("all");
+  const [announcementSearch, setAnnouncementSearch] = useState("");
+  const [announcementCategoryFilter, setAnnouncementCategoryFilter] =
+    useState("all");
 
   const campusMap = useMemo(
     () => Object.fromEntries(allCampuses.map((c) => [c.id, c])),
@@ -88,9 +92,8 @@ export default function AnnouncementsAvailabilityPanel({
   const [availabilityStatus, setAvailabilityStatus] = useState(
     profile.availability_status ?? "offline"
   );
-  const [officeLocation, setOfficeLocation] = useState(
-    profile.office_location ?? ""
-  );
+  const verifiedOfficeLocation =
+    profile.office_location || profile.department || "—";
   const [availabilityNote, setAvailabilityNote] = useState(
     profile.availability_note ?? ""
   );
@@ -160,7 +163,6 @@ export default function AnnouncementsAvailabilityPanel({
     setFeedback(null);
 
     const nextStatus = overrides.status ?? availabilityStatus;
-    const nextOffice = (overrides.office ?? officeLocation).trim();
     const nextNote = (overrides.note ?? availabilityNote).trim();
     const nextKiosk =
       overrides.showOnKiosk !== undefined ? overrides.showOnKiosk : showOnKiosk;
@@ -171,7 +173,6 @@ export default function AnnouncementsAvailabilityPanel({
         .from("profiles")
         .update({
           availability_status: nextStatus,
-          office_location: nextOffice || null,
           availability_note: nextNote || null,
           show_on_kiosk: nextKiosk,
           availability_updated_at: new Date().toISOString(),
@@ -193,7 +194,6 @@ export default function AnnouncementsAvailabilityPanel({
         profile.id,
         {
           availability_status: nextStatus,
-          office_location: nextOffice || null,
           show_on_kiosk: nextKiosk,
         }
       );
@@ -642,12 +642,17 @@ export default function AnnouncementsAvailabilityPanel({
                     <input
                       id="rmo_avail_office"
                       type="text"
-                      value={officeLocation}
-                      onChange={(e) => setOfficeLocation(e.target.value)}
-                      placeholder="e.g., Records Management Office, Ground Floor"
-                      className="w-full rounded-xl border border-chmsu-border bg-white py-2 pl-9 pr-3 text-sm text-slate-900 outline-none focus:border-chmsu-green focus:ring-2 focus:ring-chmsu-green/20"
+                      value={verifiedOfficeLocation}
+                      readOnly
+                      disabled
+                      className="w-full cursor-not-allowed rounded-xl border border-chmsu-border bg-slate-50 py-2 pl-9 pr-3 text-sm font-medium text-slate-600 outline-none"
                     />
                   </div>
+                  <p className="mt-1 text-xs text-slate-500">
+                    Synced from your verified CHMSU profile. Availability status
+                    is for student consultation info only and does not affect
+                    document routing.
+                  </p>
                 </div>
 
                 <div>
@@ -1017,12 +1022,36 @@ export default function AnnouncementsAvailabilityPanel({
         </div>
       )}
 
+      {/* Search & Category Filter Bar */}
+      <AnnouncementFilterBar
+        searchQuery={announcementSearch}
+        onSearchChange={setAnnouncementSearch}
+        category={announcementCategoryFilter}
+        onCategoryChange={setAnnouncementCategoryFilter}
+      />
+
       {/* All Active University-Wide & Campus Announcements Feed */}
       {showAllAnnouncementsTab && announcementSubTab === "all" && (
         <section className="space-y-3">
           {(() => {
+            const q = announcementSearch.trim().toLowerCase();
             const visibleFeed = announcements.filter((item) => {
               if (!item.is_active) return false;
+              if (
+                announcementCategoryFilter !== "all" &&
+                normalizeAnnouncementCategory(item.category) !==
+                  announcementCategoryFilter
+              ) {
+                return false;
+              }
+              if (
+                q &&
+                !item.title?.toLowerCase().includes(q) &&
+                !item.body?.toLowerCase().includes(q) &&
+                !item.author?.full_name?.toLowerCase().includes(q)
+              ) {
+                return false;
+              }
               if (!isCentralRmo) {
                 return item.campus_id === null || item.campus_id === campus.id;
               }
@@ -1149,28 +1178,58 @@ export default function AnnouncementsAvailabilityPanel({
             </span>
           </div>
 
-          {myAnnouncements.length === 0 ? (
-            <div className="p-8 text-center text-sm text-slate-500">
-              You have not published any announcements yet. Click{" "}
-              <span className="font-semibold text-chmsu-forest">
-                + New Announcement
-              </span>{" "}
-              above to publish your first notice.
-            </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[720px] border-collapse text-left text-sm">
-                <thead>
-                  <tr className="border-b border-chmsu-border bg-chmsu-canvas text-xs font-semibold uppercase tracking-wide text-slate-600">
-                    <th className="px-5 py-3">Announcement</th>
-                    <th className="px-4 py-3">Scope</th>
-                    <th className="px-4 py-3">Category / Priority</th>
-                    <th className="px-4 py-3">Status</th>
-                    <th className="px-5 py-3 text-left">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-chmsu-border">
-                  {myAnnouncements.map((item) => {
+          {(() => {
+            const q = announcementSearch.trim().toLowerCase();
+            const filteredMine = myAnnouncements.filter((item) => {
+              if (
+                announcementCategoryFilter !== "all" &&
+                normalizeAnnouncementCategory(item.category) !==
+                  announcementCategoryFilter
+              ) {
+                return false;
+              }
+              if (
+                q &&
+                !item.title?.toLowerCase().includes(q) &&
+                !item.body?.toLowerCase().includes(q)
+              ) {
+                return false;
+              }
+              return true;
+            });
+
+            if (filteredMine.length === 0) {
+              return (
+                <div className="p-8 text-center text-sm text-slate-500">
+                  {myAnnouncements.length === 0 ? (
+                    <>
+                      You have not published any announcements yet. Click{" "}
+                      <span className="font-semibold text-chmsu-forest">
+                        + New Announcement
+                      </span>{" "}
+                      above to publish your first notice.
+                    </>
+                  ) : (
+                    "No published announcements match your search or category filter."
+                  )}
+                </div>
+              );
+            }
+
+            return (
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[720px] border-collapse text-left text-sm">
+                  <thead>
+                    <tr className="border-b border-chmsu-border bg-chmsu-canvas text-xs font-semibold uppercase tracking-wide text-slate-600">
+                      <th className="px-5 py-3">Announcement</th>
+                      <th className="px-4 py-3">Scope</th>
+                      <th className="px-4 py-3">Category / Priority</th>
+                      <th className="px-4 py-3">Status</th>
+                      <th className="px-5 py-3 text-left">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-chmsu-border">
+                    {filteredMine.map((item) => {
                     const priorityMeta =
                       ANNOUNCEMENT_PRIORITIES.find(
                         (p) => p.value === item.priority
@@ -1298,10 +1357,11 @@ export default function AnnouncementsAvailabilityPanel({
                       </tr>
                     );
                   })}
-                </tbody>
-              </table>
-            </div>
-          )}
+                  </tbody>
+                </table>
+              </div>
+            );
+          })()}
         </section>
       )}
     </div>

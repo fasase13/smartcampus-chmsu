@@ -16,13 +16,10 @@ import {
   RefreshCw,
   Search,
   ShieldAlert,
-  X,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import {
   DOCUMENT_PRIORITIES,
-  DOCUMENT_STATUS_META,
-  ROUTE_ACTION_LABELS,
   STORAGE_BUCKETS,
   formatSlaDays,
 } from "@/lib/constants";
@@ -30,6 +27,7 @@ import {
   formatAuditActionLabel,
   getAuditLogCategory,
 } from "@/lib/auditLogFormat";
+import DocumentRecordModal from "@/components/DocumentRecordModal";
 import ManagementQrTrackerPanel from "@/components/ManagementQrTrackerPanel";
 
 const AUDIT_PAGE_SIZE = 25;
@@ -390,7 +388,6 @@ export function RmoAlertsAndTrackerTab({
 }) {
   const [subTab, setSubTab] = useState("alerts");
   const [searchQuery, setSearchQuery] = useState("");
-  const [overdueOnly, setOverdueOnly] = useState(false);
   const [inspectDoc, setInspectDoc] = useState(null);
   const [inspectRoutes, setInspectRoutes] = useState([]);
   const [loadingRoutes, setLoadingRoutes] = useState(false);
@@ -405,7 +402,7 @@ export function RmoAlertsAndTrackerTab({
     const q = searchQuery.trim().toLowerCase();
     return documents
       .filter((d) => {
-        if (isPreVerification(d.status)) return false;
+        if (!isDocOverdue(d)) return false;
         if (!isCentralRmo) {
           const belongs =
             (d.campus_id || d.origin_campus_id) === campus?.id ||
@@ -419,7 +416,6 @@ export function RmoAlertsAndTrackerTab({
         ) {
           return false;
         }
-        if (overdueOnly && !isDocOverdue(d)) return false;
         if (!q) return true;
         return (
           d.tracking_code?.toLowerCase().includes(q) ||
@@ -428,17 +424,15 @@ export function RmoAlertsAndTrackerTab({
           d.sender_name?.toLowerCase().includes(q)
         );
       })
-      .sort((a, b) => {
-        const ao = isDocOverdue(a) ? 1 : 0;
-        const bo = isDocOverdue(b) ? 1 : 0;
-        if (ao !== bo) return bo - ao;
-        return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
-      });
+      .sort(
+        (a, b) =>
+          new Date(a.due_at || a.created_at).getTime() -
+          new Date(b.due_at || b.created_at).getTime()
+      );
   }, [
     campus?.id,
     documents,
     isCentralRmo,
-    overdueOnly,
     searchQuery,
     selectedCampusFilter,
   ]);
@@ -451,7 +445,7 @@ export function RmoAlertsAndTrackerTab({
       const { data } = await supabase
         .from("document_routes")
         .select(
-          "id, campus_id, from_office, to_office, action, remarks, created_at, actor:acted_by(full_name, role)"
+          "id, campus_id, from_office, to_office, to_user_id, acted_by, action, remarks, created_at, to_user:to_user_id(full_name, role), actor:acted_by(full_name, role)"
         )
         .eq("document_id", doc.id)
         .order("created_at", { ascending: true });
@@ -548,23 +542,13 @@ export function RmoAlertsAndTrackerTab({
               type="search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search tracking code, title, office, or sender..."
+              placeholder="Search delayed documents by tracking code, title, office, or sender..."
               className="w-full rounded-lg border border-chmsu-border bg-white py-1.5 pl-9 pr-3 text-xs text-slate-900 outline-none focus:border-chmsu-green"
             />
           </div>
-
-          <button
-            type="button"
-            onClick={() => setOverdueOnly((v) => !v)}
-            className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-bold transition ${
-              overdueOnly
-                ? "border-[#DC2626] bg-[#DC2626] text-white"
-                : "border-chmsu-border bg-white text-slate-700 hover:border-red-300"
-            }`}
-          >
-            <AlertTriangle className="h-3.5 w-3.5" />
-            Overdue Only
-          </button>
+          <span className="text-xs font-semibold text-red-600 tabular-nums">
+            {filteredDocs.length} Delayed / Overdue
+          </span>
         </div>
 
         <div className="overflow-x-auto">
@@ -586,16 +570,11 @@ export function RmoAlertsAndTrackerTab({
                     colSpan={6}
                     className="px-4 py-8 text-center text-slate-500"
                   >
-                    No matching documents found.
+                    No delayed or overdue documents found.
                   </td>
                 </tr>
               ) : (
                 filteredDocs.slice(0, 60).map((doc) => {
-                  const statusMeta = DOCUMENT_STATUS_META[doc.status] ?? {
-                    label: doc.status,
-                    badgeClass: "bg-slate-100 text-slate-700 border-slate-200",
-                  };
-                  const overdue = isDocOverdue(doc);
                   return (
                     <tr key={doc.id} className="hover:bg-slate-50">
                       <td className="px-4 py-2.5 font-mono font-bold text-chmsu-green">
@@ -618,19 +597,10 @@ export function RmoAlertsAndTrackerTab({
                           {doc.current_office}
                         </p>
                       </td>
-                      <td className="px-4 py-2.5">
-                        <div className="flex flex-wrap items-center gap-1">
-                          <span
-                            className={`rounded-md border px-2 py-0.5 text-[10px] font-bold ${statusMeta.badgeClass}`}
-                          >
-                            {statusMeta.label}
-                          </span>
-                          {overdue && (
-                            <span className="rounded-md bg-[#DC2626] px-2 py-0.5 text-[10px] font-bold text-white">
-                              Overdue
-                            </span>
-                          )}
-                        </div>
+                      <td className="px-4 py-2.5 whitespace-nowrap text-xs">
+                        <span className="font-semibold text-red-600">
+                          {doc.status === "delayed" ? "Delayed" : "Overdue"}
+                        </span>
                       </td>
                       <td className="px-4 py-2.5 tabular-nums text-slate-600">
                         {formatDateTime(doc.due_at)}
@@ -668,70 +638,17 @@ export function RmoAlertsAndTrackerTab({
       </section>
       )}
 
-      {/* Read-Only Custody Trail Modal */}
+      {/* Read-Only Custody Trail Modal (Unified Readable Document Record Layout) */}
       {inspectDoc && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setInspectDoc(null);
-          }}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs"
-        >
-          <div className="flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-chmsu-border bg-white shadow-xl">
-            <div className="flex items-center justify-between border-b border-chmsu-border bg-chmsu-canvas px-5 py-3.5">
-              <div>
-                <p className="font-mono text-xs font-bold text-chmsu-green">
-                  {inspectDoc.tracking_code}
-                </p>
-                <h3 className="text-sm font-bold text-chmsu-forest">
-                  {inspectDoc.title}
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setInspectDoc(null)}
-                aria-label="Close"
-                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-200/70"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="overflow-y-auto p-5 text-xs">
-              {loadingRoutes ? (
-                <div className="flex items-center justify-center py-8 text-slate-500">
-                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                  Loading custody trail...
-                </div>
-              ) : inspectRoutes.length === 0 ? (
-                <p className="text-center text-slate-500">
-                  No custody route entries recorded yet.
-                </p>
-              ) : (
-                <ol className="space-y-3 border-l-2 border-chmsu-border pl-4">
-                  {inspectRoutes.map((r) => (
-                    <li key={r.id} className="relative">
-                      <span className="absolute -left-[21px] top-1 h-2.5 w-2.5 rounded-full bg-chmsu-green" />
-                      <p className="font-bold text-slate-900">
-                        {ROUTE_ACTION_LABELS[r.action] ?? r.action}
-                      </p>
-                      <p className="text-slate-600">
-                        {r.from_office || "Origin"} &rarr; {r.to_office}
-                      </p>
-                      {r.remarks && (
-                        <p className="mt-0.5 text-slate-700">{r.remarks}</p>
-                      )}
-                      <p className="mt-0.5 text-[11px] text-slate-400 tabular-nums">
-                        {r.actor?.full_name || "System"} &bull;{" "}
-                        {formatDateTime(r.created_at)}
-                      </p>
-                    </li>
-                  ))}
-                </ol>
-              )}
-            </div>
-          </div>
-        </div>
+        <DocumentRecordModal
+          doc={inspectDoc}
+          campusMap={campusMap}
+          routes={inspectRoutes}
+          loadingRoutes={loadingRoutes}
+          downloadingFile={downloadingId === inspectDoc.id}
+          onDownloadAttachment={handleDownload}
+          onClose={() => setInspectDoc(null)}
+        />
       )}
     </div>
   );
@@ -1121,11 +1038,20 @@ export function RmoReportsAndLogsTab({
                     </td>
                     <td className="px-4 py-2.5">
                       <p className="font-semibold text-slate-900">
-                        {log.actor?.full_name || "System"}
+                        {log.actor?.full_name ||
+                          log.metadata?.full_name ||
+                          (String(log.action || "")
+                            .toLowerCase()
+                            .includes("delay") ||
+                          String(log.action || "")
+                            .toLowerCase()
+                            .includes("sla")
+                            ? "System"
+                            : "Authorized User")}
                       </p>
-                      {log.actor?.email && (
+                      {(log.actor?.email || log.metadata?.email) && (
                         <p className="text-[11px] text-slate-500">
-                          {log.actor.email}
+                          {log.actor?.email || log.metadata?.email}
                         </p>
                       )}
                     </td>

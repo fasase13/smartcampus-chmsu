@@ -14,6 +14,7 @@ import {
   ROLE_LABELS,
   ROLES,
   STORAGE_BUCKETS,
+  formatUserOfficeOrDepartment,
   getUserAccountStatus,
 } from "@/lib/constants";
 
@@ -33,6 +34,7 @@ function getInitials(fullName, email) {
 export default function UserDetailsModal({
   user,
   campusLabel,
+  campusName,
   cannotDeactivateReason = "",
   togglingStatus = false,
   onToggleActive,
@@ -109,6 +111,9 @@ export default function UserDetailsModal({
   const showAvatarImg = Boolean(user.avatar_url) && !avatarFailed;
   const roleLabel = ROLE_LABELS[user.role] ?? user.role;
   const accountStatus = getUserAccountStatus(user);
+  const resolvedCampusLabel = campusLabel || campusName || "University-Wide";
+  const officeOrDepartment = formatUserOfficeOrDepartment(user);
+  const isStudent = user.role === ROLES.STUDENT;
 
   return (
     <>
@@ -161,21 +166,23 @@ export default function UserDetailsModal({
                   {user.full_name}
                 </h4>
                 <p className="truncate text-xs text-slate-500">{user.email}</p>
-                <div className="mt-2 flex flex-wrap items-center gap-2">
-                  <span className="rounded-md bg-chmsu-navy/10 px-2.5 py-0.5 text-xs font-semibold text-chmsu-navy">
+                <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+                  <span className="font-semibold text-slate-700">
                     {roleLabel}
                   </span>
-                  <span
-                    className={`rounded-md px-2.5 py-0.5 text-xs font-semibold ${accountStatus.badgeClass}`}
-                  >
+                  <span className="text-slate-300">&bull;</span>
+                  <span className={accountStatus.textClass}>
                     {accountStatus.label}
                   </span>
                   {user.employee_or_student_id && (
-                    <span className="rounded-md border border-chmsu-border bg-white px-2 py-0.5 font-mono text-xs font-bold tracking-wider text-chmsu-forest">
-                      ID {user.employee_or_student_id}
-                    </span>
+                    <>
+                      <span className="text-slate-300">&bull;</span>
+                      <span className="font-mono font-semibold text-slate-700">
+                        {user.employee_or_student_id}
+                      </span>
+                    </>
                   )}
-                </div>
+                </p>
               </div>
             </div>
 
@@ -199,22 +206,20 @@ export default function UserDetailsModal({
                 </span>
               </div>
 
-              {user.employee_or_student_id && (
-                <div className="flex items-center justify-between gap-3 px-4 py-2.5">
-                  <span className="text-xs font-semibold text-slate-500">
-                    School ID
-                  </span>
-                  <span className="rounded-md border border-chmsu-border bg-white px-2 py-0.5 font-mono text-xs font-bold tracking-widest text-chmsu-forest">
-                    {user.employee_or_student_id}
-                  </span>
-                </div>
-              )}
+              <div className="flex items-center justify-between gap-3 px-4 py-2.5">
+                <span className="text-xs font-semibold text-slate-500">
+                  School ID
+                </span>
+                <span className="text-right font-mono text-xs font-semibold text-slate-800">
+                  {user.employee_or_student_id || "—"}
+                </span>
+              </div>
 
               <div className="flex items-center justify-between gap-3 px-4 py-2.5">
                 <span className="text-xs font-semibold text-slate-500">
                   Role
                 </span>
-                <span className="rounded-md bg-chmsu-navy/10 px-2.5 py-0.5 text-xs font-semibold text-chmsu-navy">
+                <span className="text-right text-xs font-semibold text-slate-800">
                   {roleLabel}
                 </span>
               </div>
@@ -224,48 +229,33 @@ export default function UserDetailsModal({
                   Campus
                 </span>
                 <span className="text-right text-xs font-semibold text-slate-800">
-                  {campusLabel}
+                  {resolvedCampusLabel}
                 </span>
               </div>
 
               <div className="flex items-center justify-between gap-3 px-4 py-2.5">
                 <span className="text-xs font-semibold text-slate-500">
-                  {user.role === ROLES.STUDENT
-                    ? "College / Department"
-                    : "Office Category"}
+                  Office / Department
                 </span>
                 <span className="text-right text-xs font-medium text-slate-800">
-                  {user.department || "—"}
+                  {officeOrDepartment}
                 </span>
               </div>
 
-              {user.role === ROLES.STUDENT || user.program_or_course ? (
-                <div className="flex items-center justify-between gap-3 px-4 py-2.5">
-                  <span className="text-xs font-semibold text-slate-500">
-                    Program
-                  </span>
-                  <span className="text-right text-xs font-medium text-slate-800">
-                    {user.program_or_course || "—"}
-                  </span>
-                </div>
-              ) : (
-                <div className="flex items-center justify-between gap-3 px-4 py-2.5">
-                  <span className="text-xs font-semibold text-slate-500">
-                    Office
-                  </span>
-                  <span className="text-right text-xs font-medium text-slate-800">
-                    {user.office_location || "—"}
-                  </span>
-                </div>
-              )}
+              <div className="flex items-center justify-between gap-3 px-4 py-2.5">
+                <span className="text-xs font-semibold text-slate-500">
+                  Program
+                </span>
+                <span className="text-right text-xs font-medium text-slate-800">
+                  {isStudent ? user.program_or_course || "—" : "—"}
+                </span>
+              </div>
 
               <div className="flex items-center justify-between gap-3 px-4 py-2.5">
                 <span className="text-xs font-semibold text-slate-500">
                   Status
                 </span>
-                <span
-                  className={`rounded-md px-2.5 py-0.5 text-xs font-semibold ${accountStatus.badgeClass}`}
-                >
+                <span className={`text-right text-xs ${accountStatus.textClass}`}>
                   {accountStatus.label}
                 </span>
               </div>

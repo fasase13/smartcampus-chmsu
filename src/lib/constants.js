@@ -203,6 +203,7 @@ export const ANNOUNCEMENT_CATEGORIES = [
   { value: "academic", label: "Academic" },
   { value: "emergency", label: "Emergency" },
   { value: "event", label: "Event" },
+  { value: "advisory", label: "Advisory" },
 ];
 
 export function normalizeAnnouncementCategory(category) {
@@ -221,42 +222,57 @@ export const DOCUMENT_STATUS_META = {
   pending_rmo_verification: {
     label: "Pending RMO Verification",
     badgeClass: "bg-amber-50 text-amber-800 border-amber-300",
+    textClass: "text-amber-600 font-semibold",
   },
   returned_by_rmo: {
     label: "Returned by RMO",
     badgeClass: "bg-red-50 text-red-800 border-red-300",
+    textClass: "text-red-600 font-semibold",
   },
   registered: {
     label: "Registered",
     badgeClass: "bg-slate-100 text-slate-800 border-slate-200",
+    textClass: "text-slate-700 font-semibold",
   },
   in_transit: {
     label: "In Transit",
     badgeClass: "bg-amber-100 text-amber-900 border-amber-300",
+    textClass: "text-amber-600 font-semibold",
   },
   received: {
     label: "Received",
     badgeClass: "bg-sky-100 text-sky-900 border-sky-200",
+    textClass: "text-sky-700 font-semibold",
   },
   in_review: {
     label: "In Review",
     badgeClass: "bg-indigo-100 text-indigo-900 border-indigo-200",
+    textClass: "text-indigo-700 font-semibold",
   },
   action_required: {
     label: "Action Required",
     badgeClass: "bg-orange-100 text-orange-900 border-orange-300",
+    textClass: "text-orange-600 font-semibold",
   },
   completed: {
     label: "Completed / Released",
     badgeClass: "bg-emerald-100 text-emerald-900 border-emerald-300",
+    textClass: "text-emerald-700 font-semibold",
+  },
+  processed: {
+    label: "Completed / Released",
+    badgeClass: "bg-emerald-100 text-emerald-900 border-emerald-300",
+    textClass: "text-emerald-700 font-semibold",
   },
   archived: {
     label: "Archived",
     badgeClass: "bg-slate-200 text-slate-700 border-slate-300",
+    textClass: "text-slate-600 font-semibold",
   },
   delayed: {
     label: "Delayed",
     badgeClass: "bg-red-100 text-red-900 border-red-300",
+    textClass: "text-red-600 font-semibold",
   },
 };
 
@@ -351,6 +367,7 @@ export function getUserAccountStatus(user) {
       key: "pending",
       label: "Pending",
       badgeClass: "border border-amber-200 bg-amber-50 text-amber-700",
+      textClass: "text-amber-600 font-semibold",
     };
   }
 
@@ -359,6 +376,7 @@ export function getUserAccountStatus(user) {
       key: "active",
       label: "Active",
       badgeClass: "bg-emerald-100 text-emerald-800",
+      textClass: "text-emerald-700 font-semibold",
     };
   }
 
@@ -373,6 +391,7 @@ export function getUserAccountStatus(user) {
       key: "rejected",
       label: "Rejected",
       badgeClass: "border border-rose-200 bg-rose-50 text-rose-700",
+      textClass: "text-red-600 font-semibold",
     };
   }
 
@@ -381,6 +400,7 @@ export function getUserAccountStatus(user) {
       key: "deactivated",
       label: "Deactivated",
       badgeClass: "bg-red-100 text-red-800",
+      textClass: "text-red-600 font-semibold",
     };
   }
 
@@ -388,5 +408,38 @@ export function getUserAccountStatus(user) {
     key: "pending",
     label: "Pending",
     badgeClass: "border border-amber-200 bg-amber-50 text-amber-700",
+    textClass: "text-amber-600 font-semibold",
   };
+}
+
+/**
+ * Resolves the clean Office / Department label for any user row or registration:
+ * - staff / faculty / rmo: prioritizes office_location (falls back to department, or RMO default)
+ * - student: prioritizes department / college (falls back to program_or_course)
+ * - campus_admin / superadmin: Campus Administration / System Administration
+ */
+export function formatUserOfficeOrDepartment(user, useRequestedRole = false) {
+  if (!user) return "—";
+  const effectiveRole = useRequestedRole
+    ? user.requested_role || user.role
+    : user.role || user.requested_role;
+
+  const office = String(user.office_location ?? "").trim();
+  const dept = String(user.department ?? "").trim();
+  const program = String(user.program_or_course ?? "").trim();
+
+  if (effectiveRole === ROLES.SUPERADMIN) {
+    return office || dept || "System Administration";
+  }
+  if (effectiveRole === ROLES.CAMPUS_ADMIN) {
+    return office || dept || "Campus Administration";
+  }
+  if (effectiveRole === ROLES.STUDENT) {
+    return dept || program || "—";
+  }
+  if (effectiveRole === ROLES.RMO) {
+    return office || dept || "Records Management Office";
+  }
+  // staff, faculty, or other operational roles
+  return office || dept || "—";
 }

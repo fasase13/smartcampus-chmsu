@@ -59,11 +59,7 @@ function formatDateTime(isoString) {
 }
 
 function formatRecipientOption(r) {
-  const roleLabel = ROLE_LABELS[r.role] ?? r.role?.replace("_", " ") ?? "Staff";
-  const detail = r.office || r.department;
-  return detail
-    ? `${r.full_name} — ${roleLabel} (${detail})`
-    : `${r.full_name} — ${roleLabel}`;
+  return String(r?.full_name ?? "").trim() || "Unnamed User";
 }
 
 export default function DocumentRegisterPanel({

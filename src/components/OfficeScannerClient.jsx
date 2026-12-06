@@ -25,7 +25,6 @@ import { createClient } from "@/lib/supabase/client";
 import {
   DOCUMENT_PRIORITIES,
   DOCUMENT_STATUS_META,
-  ROLE_LABELS,
   ROUTE_ACTION_LABELS,
   STORAGE_BUCKETS,
   formatSlaDays,
@@ -36,11 +35,7 @@ import {
 } from "@/lib/chmsuDirectory";
 
 function formatRecipientOption(r) {
-  const roleLabel = ROLE_LABELS[r.role] ?? r.role?.replace("_", " ") ?? "Staff";
-  const detail = r.office || r.department;
-  return detail
-    ? `${r.full_name} — ${roleLabel} (${detail})`
-    : `${r.full_name} — ${roleLabel}`;
+  return String(r?.full_name ?? "").trim() || "Unnamed User";
 }
 
 const QrScanner = dynamic(

@@ -27,7 +27,6 @@ import { useSupabaseRealtime } from "@/hooks/useSupabaseRealtime";
 import {
   DOCUMENT_PRIORITIES,
   DOCUMENT_STATUS_META,
-  ROLE_LABELS,
   ROLES,
   ROUTE_ACTION_LABELS,
   STORAGE_BUCKETS,
@@ -76,11 +75,20 @@ function formatDateTime(isoString) {
 }
 
 function formatRecipientOption(r) {
-  const roleLabel = ROLE_LABELS[r.role] ?? r.role?.replace("_", " ") ?? "Staff";
-  const detail = r.office || r.department;
-  return detail
-    ? `${r.full_name} — ${roleLabel} (${detail})`
-    : `${r.full_name} — ${roleLabel}`;
+  return String(r?.full_name ?? "").trim() || "Unnamed User";
+}
+
+function officeMatchesProfile(docOffice, profileOffice) {
+  const a = String(docOffice ?? "").trim().toLowerCase();
+  const b = String(profileOffice ?? "").trim().toLowerCase();
+  if (!a || !b) return false;
+  if (a === b) return true;
+  // Support "College — Sub-Office" matching exact sub-office
+  if (a.includes(" — ")) {
+    const sub = a.split(" — ")[1]?.trim();
+    if (sub && sub === b) return true;
+  }
+  return false;
 }
 
 function getSlaSummary(doc) {
@@ -120,7 +128,6 @@ export default function MyDocumentsClient({
   initialBucket = "incoming",
   onDocumentsChanged,
   headerAction = null,
-  hideProcessedTab = false,
 }) {
   const campusMap = useMemo(
     () => Object.fromEntries(allCampuses.map((c) => [c.id, c])),
@@ -571,15 +578,44 @@ export default function MyDocumentsClient({
 
   // Categorized buckets
   // Faculty & Staff author pre-verification submissions (pending RMO review or returned by RMO)
+  const isPersonallyAssignedIncoming = useCallback(
+    (d) => {
+      if (d.current_holder_id === profile.id) return true;
+      if (d.current_holder_id === null) {
+        if (d.requested_recipient_id === profile.id) return true;
+        // RMO must NEVER see campus-wide or unassigned office-queue docs in My Documents
+        if (isRmoUser) return false;
+        // Staff/Faculty may receive unassigned Office Queue docs addressed to their own office
+        return (
+          !d.requested_recipient_id &&
+          d.current_campus_id === campus?.id &&
+          officeMatchesProfile(
+            d.current_office || d.destination_office,
+            profile.office_location || profile.department
+          )
+        );
+      }
+      return false;
+    },
+    [
+      campus?.id,
+      isRmoUser,
+      profile.department,
+      profile.id,
+      profile.office_location,
+    ]
+  );
+
   const pendingVerificationDocs = useMemo(
     () =>
       isFacultyOrStaff
         ? documents.filter(
-          (d) =>
-            d.created_by === profile.id &&
-            (d.status === "pending_rmo_verification" ||
-              d.status === "returned_by_rmo")
-        )
+            (d) =>
+              !isCompletedDoc(d) &&
+              d.created_by === profile.id &&
+              (d.status === "pending_rmo_verification" ||
+                d.status === "returned_by_rmo")
+          )
         : [],
     [documents, isFacultyOrStaff, profile.id]
   );
@@ -588,20 +624,19 @@ export default function MyDocumentsClient({
     () =>
       documents.filter(
         (d) =>
-          !isProcessedStatus(d.status) &&
+          !isCompletedDoc(d) &&
           !isUnverifiedStatus(d.status) &&
           ["registered", "in_transit", "action_required"].includes(d.status) &&
-          (d.current_holder_id === profile.id ||
-            (d.current_holder_id === null && d.current_campus_id === campus?.id))
+          isPersonallyAssignedIncoming(d)
       ),
-    [documents, profile.id, campus?.id]
+    [documents, isPersonallyAssignedIncoming]
   );
 
   const inProgressDocs = useMemo(
     () =>
       documents.filter(
         (d) =>
-          !isProcessedStatus(d.status) &&
+          !isCompletedDoc(d) &&
           !isUnverifiedStatus(d.status) &&
           ["received", "in_review", "delayed"].includes(d.status) &&
           d.current_holder_id === profile.id
@@ -610,30 +645,26 @@ export default function MyDocumentsClient({
   );
 
   const sentByMeDocs = useMemo(
-    () => documents.filter((d) => d.created_by === profile.id),
+    () =>
+      documents.filter(
+        (d) => !isCompletedDoc(d) && d.created_by === profile.id
+      ),
     [documents, profile.id]
-  );
-
-  const processedDocs = useMemo(
-    () => documents.filter((d) => isProcessedStatus(d.status)),
-    [documents]
   );
 
   const activeBucket = useMemo(() => {
     if (filterTab === "pending_verification" && isFacultyOrStaff) {
       return pendingVerificationDocs;
     }
-    if (filterTab === "incoming") return incomingDocs;
     if (filterTab === "in_progress") return inProgressDocs;
     if (filterTab === "sent") return sentByMeDocs;
-    return processedDocs;
+    return incomingDocs;
   }, [
     filterTab,
     incomingDocs,
     inProgressDocs,
     isFacultyOrStaff,
     pendingVerificationDocs,
-    processedDocs,
     sentByMeDocs,
   ]);
 
@@ -671,9 +702,7 @@ export default function MyDocumentsClient({
     !isDocLocked &&
     !isDocUnverified &&
     !isAlreadyReceived &&
-    (activeDoc.current_holder_id === profile.id ||
-      (activeDoc.current_holder_id === null &&
-        activeDoc.current_campus_id === campus?.id))
+    isPersonallyAssignedIncoming(activeDoc)
   );
 
   const canActOnReceivedDoc = Boolean(
@@ -738,15 +767,6 @@ export default function MyDocumentsClient({
       label: "Sent by Me",
       count: sentByMeDocs.length,
     },
-    ...(!hideProcessedTab
-      ? [
-        {
-          id: "processed",
-          label: "Processed Records",
-          count: processedDocs.length,
-        },
-      ]
-      : []),
   ];
 
   return (
@@ -759,9 +779,8 @@ export default function MyDocumentsClient({
             My Documents
           </h1>
           <p className="mt-0.5 text-sm text-slate-600">
-            Manage documents assigned to you, track active routing handoffs, and
-            view permanently archived processed records for CHMSU{" "}
-            {campus?.name ?? "CHMSU"}.
+            Manage active documents assigned to you, submit new documents, and
+            track live routing handoffs for CHMSU {campus?.name ?? "CHMSU"}.
           </p>
         </div>
         {headerAction && <div className="shrink-0">{headerAction}</div>}

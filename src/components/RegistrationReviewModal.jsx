@@ -183,10 +183,12 @@ export default function RegistrationReviewModal({
                 {headerLabel} &bull; Private Signed URL (5 min)
               </p>
               <h3 className="text-base font-bold">
-                {user.full_name}{" "}
-                <span className="ml-1.5 rounded bg-white/15 px-2 py-0.5 font-mono text-xs tracking-widest">
-                  {user.employee_or_student_id ?? "No ID"}
-                </span>
+                {user.full_name}
+                {user.employee_or_student_id ? (
+                  <span className="ml-2 font-mono text-xs font-semibold text-white/85">
+                    &bull; {user.employee_or_student_id}
+                  </span>
+                ) : null}
               </h3>
             </div>
             <button
@@ -233,12 +235,10 @@ export default function RegistrationReviewModal({
                 </div>
                 <div>
                   <dt className="font-semibold text-slate-500">Role</dt>
-                  <dd className="mt-0.5">
-                    <span className="inline-flex rounded-md bg-chmsu-navy/10 px-2.5 py-0.5 text-xs font-semibold text-chmsu-navy">
-                      {ROLE_LABELS[user.requested_role ?? "student"] ??
-                        user.requested_role ??
-                        "Student"}
-                    </span>
+                  <dd className="mt-0.5 font-semibold text-slate-900">
+                    {ROLE_LABELS[user.requested_role ?? "student"] ??
+                      user.requested_role ??
+                      "Student"}
                   </dd>
                 </div>
                 <div>
